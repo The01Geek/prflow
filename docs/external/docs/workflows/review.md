@@ -31,7 +31,7 @@ It never changes the reviewed tree. The result is a report with a verdict, or a 
     The engine classifies the diff, builds a verification checklist specific to that change, verifies each item, dispatches its review agents and aggregates the results into one verdict.
   </Step>
   <Step title="Read the report">
-    A current-branch run returns the report in chat. A pull request run also posts a formal GitHub review, and maintains a progress comment on the pull request while it works.
+    A current-branch run returns the report in chat. A pull request run also posts a formal GitHub review, and maintains a progress comment on the pull request while it works. The formal review carries the full report, or only the verdict and a pointer to the progress comment when that comment already holds the report.
   </Step>
 </Steps>
 
@@ -110,7 +110,7 @@ The engine emits one of five verdicts.
 | APPROVE | No findings, and every checklist item passed. |
 | APPROVE with notes | Findings or failed checklist items exist, but none of them blocks: for example, each is below the configured severity threshold or is an exempt finding (one about pre-existing behavior the change does not touch, or one a decided acceptance criterion decides), or some checklist items are inconclusive at any severity. |
 | APPROVE WITH ADVISORY NOTES | Approved, with findings deliberately parked for a human to judge. |
-| APPROVE WITH CAVEAT | Approved, but verification coverage was incomplete: the verification checklist could not be generated, the checklist holds at least one item and every item is inconclusive, an item is inconclusive because verification itself failed, such as a verifier that timed out, or the pull request's previous review could not be established or turned into checklist items. It takes precedence over APPROVE with notes. |
+| APPROVE WITH CAVEAT | Approved, but verification coverage was incomplete: the verification checklist could not be generated, the checklist holds at least one item and every item is inconclusive, an item is inconclusive because verification itself failed, such as a verifier that timed out, the files the checklist was built from could not be re-checked for later changes, or the pull request's previous review could not be established or turned into checklist items. It takes precedence over APPROVE with notes. |
 | REJECT | At least one blocking problem. On a pull request this posts a request for changes. |
 
 <Note>
@@ -148,7 +148,7 @@ Prose a tool or agent reads to decide behavior is never inert, so an untrue line
   If a finding shows the change does not meet a **decided acceptance criterion** of the linked issue, that alone causes a REJECT — at every threshold setting, and whatever severity the finding was graded. Deferring it does not clear it, and a limitation the change discloses about itself that contradicts a criterion counts as that criterion being unmet, not as honest disclosure. Only meeting the criterion, or recording that it was genuinely out of scope, clears it. The exception is a criterion whose subject is inert prose: its finding is capped as described above.
 </Warning>
 
-A general quality or test-coverage finding that establishes no unmet criterion is unaffected and stays weighed by the severity threshold. Separately, on every run that builds a checklist, every decided acceptance criterion gets its own checklist item, however many the issue carries, and if any criterion is left without one, the review rejects with a coverage shortfall. A criterion ending in the `(post-merge)` tag is excluded from the reviewer-facing set, so tag a criterion the code alone cannot establish. A run whose checklist generation failed caps that run's verdict at `APPROVE WITH CAVEAT`, because no checklist was generated.
+A general quality or test-coverage finding that establishes no unmet criterion is unaffected and stays weighed by the severity threshold. Separately, on every run that builds a checklist, every decided acceptance criterion gets its own checklist item, however many the issue carries, and if any criterion is left without one, the review rejects with a coverage shortfall. The review also rejects with a coverage shortfall when a file its checklist was built from changed after the checklist was written, for example because a checklist writer was still revising its draft; the line reads `Coverage shortfall: batch files changed after finalize: …`. If the review cannot run that re-check, the verdict is capped at `APPROVE WITH CAVEAT`. A criterion ending in the `(post-merge)` tag is excluded from the reviewer-facing set, so tag a criterion the code alone cannot establish. A run whose checklist generation failed caps that run's verdict at `APPROVE WITH CAVEAT`, because no checklist was generated.
 
 ## What Review Never Touches
 

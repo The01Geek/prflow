@@ -21,7 +21,7 @@ Ops (each prints ONE JSON object on stdout; rc 0 whenever the op ran, ``ok``
 carries the outcome; a usage error prints ``{"ok": false, …}`` and returns 2):
 
     carry    <work-dir> <N> <prior-head>
-    finalize <work-dir> <N> <B>
+    finalize <work-dir> <N> <B> <count-1> ... <count-B>
     match    <work-dir> <N> <prior-head> <shadow-head>
     prior    <work-dir> <PR> <N> [--exclude-comment <id>]
     prior-lines <work-dir>
@@ -57,7 +57,11 @@ present.
 ``prior-report: unavailable (no prior-report record)`` when it is absent, and
 ``prior-report: unavailable (prior-report record unreadable)`` when it cannot be read or is malformed.
 
-``finalize`` writes ``<run-dir>/checklist-iter-<N>.json`` (root: the array). With more than
+``finalize`` takes one replied item count per batch, in batch order. It writes
+``<run-dir>/checklist-iter-<N>.json`` (root: the array) and ``<run-dir>/checklist-hashes-iter-<N>.json``
+(``{"files": [{"path", "sha256"}, ...]}``: the SHA-256 of the raw bytes it parsed of each batch file and,
+when one exists and can be read, of ``seeded.json``, parseable or not), printing the latter as ``batch_hashes``;
+``render --batch-hashes`` re-hashes those files. With more than
 one batch it merges new items carrying an identical non-empty ``claim_signature`` and the same
 ``source_file``, or a repo-wide ``<category>:repo:<slug>`` signature whatever the string
 ``source_file`` (``merge_duplicates``). It sets
@@ -84,6 +88,10 @@ no checklist written — on:
                                wait does not count, or removed when the rename fails (a file it can
                                neither rename nor remove still counts as arrived in that wait);
                                ``error`` names a rename or removal that fails
+    batch_count_mismatch       no bad_batch, but a replied count is not a non-negative integer or
+                               differs from its batch file's item count; ``count_mismatches`` lists
+                               each such ``batch`` with its ``replied`` count and ``file_items``;
+                               every batch file keeps its name
     bad_carried                carried.json present but not an array of objects with string ids
     merge_invariant_violation  some generated id is not in exactly one merged or same-claim-dropped
                                row's ``merged_from``
@@ -110,6 +118,7 @@ an item carried by the whole-file rule (an accepted risk);
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import itertools
 import json
@@ -149,14 +158,22 @@ def _shape(value):
     return "object"
 
 
-def _read_json(path):
-    """(status, value): status is ok | missing | unreadable | unparseable."""
+def _read_json(path, digests=None):
+    """(status, value): status is ok | missing | unreadable | unparseable. With ``digests``, a file
+    read records the SHA-256 of the bytes this call parsed under ``path``, whatever it parses to."""
     try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
+        with open(path, "rb") as fh:
+            data = fh.read()
     except FileNotFoundError:
         return "missing", None
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, ValueError):
+        return "unreadable", None
+    if digests is not None:
+        digests[path] = hashlib.sha256(data).hexdigest()
+    try:
+        # Never decode as utf-8-sig: a BOM must stay, so json.loads still refuses it.
+        text = data.decode("utf-8")
+    except UnicodeError:
         return "unreadable", None
     try:
         return "ok", json.loads(text)
@@ -647,7 +664,7 @@ def op_carry(work, run_dir, iteration, prior_head):
 
 # ── batch files (finalize input) ─────────────────────────────────────────────
 
-def load_batches(work, batches):
+def load_batches(work, batches, digests=None):
     """(items, per_batch_counts, bad, flagged). Every item gets the
     unique-by-construction raw id `batch<k>:VC-<i>` (its 1-based position), identical
     to a well-behaved generator's own numbering. No item is silently discarded: one lacking a
@@ -655,7 +672,7 @@ def load_batches(work, batches):
     lacking an `_EXPECTED_FIELDS` string is kept and listed in `flagged`."""
     items, counts, bad, flagged = [], [], [], []
     for k in range(1, batches + 1):
-        status, doc = _read_json(os.path.join(work, f"batch-{k}.json"))
+        status, doc = _read_json(os.path.join(work, f"batch-{k}.json"), digests)
         if status != "ok":
             bad.append({"batch": k, "error": f"batch file {status}"})
             continue
@@ -941,7 +958,7 @@ def _quote_finding(evidence):
     return text[:start].rstrip() or evidence
 
 
-def _read_seeds(work, crumbs):
+def _read_seeds(work, crumbs, digests=None):
     """(seeds, clean). The seeds are the ``seeded.json`` items carrying a non-empty string
     ``category`` (not ``issue_acceptance``), ``prior_ref`` and ``prior_evidence``, stripped of
     ``_SEED_DROP`` and set to ``agent``; ``claim`` must also be one, except on a finding seed —
@@ -950,7 +967,7 @@ def _read_seeds(work, crumbs):
     entry's ``prior`` selected a report (``prior-report.md`` exists) and ``seeded.json`` is an
     array whose every item is a seed."""
     seeds = []
-    status, doc = _read_json(os.path.join(work, "seeded.json"))
+    status, doc = _read_json(os.path.join(work, "seeded.json"), digests)
     usable = status == "ok" and isinstance(doc, list)
     if usable:
         for i, it in enumerate(doc, 1):
@@ -984,9 +1001,9 @@ def _read_seeds(work, crumbs):
     return seeds, clean
 
 
-def op_finalize(work, run_dir, iteration, batches):
-    crumbs = []
-    raw_items, counts, bad, flagged = load_batches(work, batches)
+def op_finalize(work, run_dir, iteration, batches, replied):
+    crumbs, digests = [], {}
+    raw_items, counts, bad, flagged = load_batches(work, batches, digests)
     if bad:
         for entry in bad:
             path = os.path.join(work, f"batch-{entry['batch']}.json")
@@ -1001,6 +1018,12 @@ def op_finalize(work, run_dir, iteration, batches):
                     except OSError as e2:
                         entry["error"] += f", not removed ({e2.strerror or e2})"
         return {"op": "finalize", "ok": False, "error": "bad_batch", "bad_batches": bad}
+    # Never rename a batch here: unlike bad_batch, its generator may still be writing it.
+    mismatched = [{"batch": k, "replied": said, "file_items": held}
+                  for k, (said, held) in enumerate(zip(replied, counts), 1)
+                  if not re.fullmatch(r"0*[0-9]{1,9}", said) or int(said) != held]
+    if mismatched:
+        return {"op": "finalize", "ok": False, "error": "batch_count_mismatch", "count_mismatches": mismatched}
     # Hints never merge, take a cap slot or ship; acceptance items come from criteria.json.
     hint_items = [it for it in raw_items if it.get("category") == "issue_acceptance"]
     # An unpaired absolute_claim is dropped before the merge, so it never represents a group.
@@ -1027,7 +1050,7 @@ def op_finalize(work, run_dir, iteration, batches):
         return {"op": "finalize", "ok": False, "error": "bad_carried",
                 "detail": f"carried.json {status}" if status != "ok" else f"carried.json root is {_shape(doc)}"}
 
-    seeds, seeds_clean = _read_seeds(work, crumbs)
+    seeds, seeds_clean = _read_seeds(work, crumbs, digests)
     # Drop restatements before the merge: a merged repo-wide row keeps one member's source_file, so
     # dropping it afterwards would also drop its members cited on other files.
     restates = [any(_restates(c, it) for c in carried + seeds) for it in other_items]
@@ -1101,6 +1124,8 @@ def op_finalize(work, run_dir, iteration, batches):
                       for it in restated]
 
     checklist_path = os.path.join(run_dir, f"checklist-iter-{iteration}.json")
+    hashes_path = os.path.join(run_dir, f"checklist-hashes-iter-{iteration}.json")
+    _write_json(hashes_path, {"files": [{"path": p, "sha256": d} for p, d in digests.items()]})
     _write_json(checklist_path, final)
     lines, _ = _read_lines(run_dir)
     if seeds_clean and lines and _UNSEEDED in lines:
@@ -1125,7 +1150,7 @@ def op_finalize(work, run_dir, iteration, batches):
     if seeds:
         announce.append(f"Seeded {len(seeds)} item(s) from the prior report (no cap).")
     return {
-        "op": "finalize", "ok": True, "checklist": checklist_path,
+        "op": "finalize", "ok": True, "checklist": checklist_path, "batch_hashes": hashes_path,
         "criteria_error": criteria_error, "issue_acceptance_count": len(acceptance_items),
         "counts": {"generated": generated, "batches": counts, "merged_away": merged_away,
                    "capped": len(dropped), "same_claim_dropped": len(restated),
@@ -1491,7 +1516,7 @@ def op_prior_lines(run_dir):
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 _USAGE = ("usage: checklist carry <work-dir> <N> <prior-head> | "
-          "checklist finalize <work-dir> <N> <B> | "
+          "checklist finalize <work-dir> <N> <B> <count-1> ... <count-B> | "
           "checklist match <work-dir> <N> <prior-head> <shadow-head> | "
           "checklist prior <work-dir> <PR> <N> [--exclude-comment <id>] | checklist prior-lines <work-dir>")
 
@@ -1513,9 +1538,10 @@ def main(argv):
                 return usage("carry takes <N> <prior-head>")
             out = op_carry(work, run_dir, _positive_int(rest[0]), rest[1])
         elif op == "finalize":
-            if len(rest) != 2 or None in (_positive_int(rest[0]), _positive_int(rest[1])):
-                return usage("finalize takes <N> <B>")
-            out = op_finalize(work, run_dir, _positive_int(rest[0]), _positive_int(rest[1]))
+            if (len(rest) < 2 or None in (_positive_int(rest[0]), _positive_int(rest[1]))
+                    or len(rest) != 2 + _positive_int(rest[1])):
+                return usage("finalize takes <N> <B> and one replied item count per batch")
+            out = op_finalize(work, run_dir, _positive_int(rest[0]), _positive_int(rest[1]), rest[2:])
         elif op == "match":
             if len(rest) != 3 or _positive_int(rest[0]) is None:
                 return usage("match takes <N> <prior-head> <shadow-head>")

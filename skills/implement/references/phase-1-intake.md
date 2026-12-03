@@ -19,7 +19,7 @@ Idempotent, best-effort: read its outcome token but do not act on it; a failure 
 
 Cache the issue body ONCE per run attempt. The first body read writes the body to a single in-tree cache file, `.prflow/tmp/issue-body/issue-<ISSUE_NUMBER>.md`, and the Phase 1–2 consumers below read it by explicit hand-off (shell helpers via their `--body-file` arms; subagents via an issue-body path operand) instead of re-fetching.
 
-The in-tree write is preconditioned on an ignore rule already covering `.prflow/tmp/` — the run never creates one. Resolve the precondition through the already-granted `preflight.py`, then hand the resolved `--out` to `preflight.py issue-body`: the helper fetches the body once (extracting form, one retry on a failed fetch), removes any stale file at `--out` first — so a resumed / re-triggered / stall-backstop-auto-resumed run never reads a prior attempt's file — writes the fetched bytes byte-exact, and refuses an empty body, a JSON-envelope body, or a failed write itself. The model never authors the copy.
+The in-tree write is preconditioned on an ignore rule covering `.prflow/tmp/`. Resolve the precondition through the already-granted `preflight.py`, then hand the resolved `--out` to `preflight.py issue-body`: the helper fetches the body once (extracting form, one retry on a failed fetch), removes any stale file at `--out` first — so a resumed / re-triggered / stall-backstop-auto-resumed run never reads a prior attempt's file — writes the fetched bytes byte-exact, and refuses an empty body, a JSON-envelope body, or a failed write itself. The model never authors the copy.
 
 Run the precondition as its own single statement; the helper resolves the repo root itself, so pass the cache path **repo-relative** under `--repo-relative`:
 

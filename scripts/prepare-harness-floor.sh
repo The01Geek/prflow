@@ -58,9 +58,9 @@ COST_OUT="${4:-}"
 # Emit the four eval-able env assignments and exit 0. $1 = PR, $2 = command class,
 # $3 = issue number, $4 = the reason no PR resolved.
 #
-# Sanitize HERE rather than at the call sites: both workflows run
-# `eval "$(bash prepare-harness-floor.sh …)"`, so an operand carrying a single quote
-# breaks out of the quoting below and executes. The candidate number reaches this function
+# Sanitize HERE rather than at the call sites: current workflows parse these lines, but
+# workflows installed before that change still run `eval "$(bash prepare-harness-floor.sh …)"`,
+# so an operand carrying a single quote would break out of the quoting below and execute. The candidate number reaches this function
 # unvalidated on the implement arm — on its unusable-issue branch it is by construction
 # not a number — so the one place whose contract asserts the shape is the place that
 # enforces it. A value outside its shape is emitted EMPTY, the shape a consumer already

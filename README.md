@@ -161,7 +161,7 @@ in [Cloud triggers](https://prflow.ai/docs/runs/cloud/triggers).
 | `/prflow:spec` | Rough idea → well-structured GitHub issue |
 | `/prflow:init` | One-time setup: scaffold `.prflow/config.json` + refresh the schema |
 | `/prflow:help [short description of what went wrong]` | Troubleshoot a PRFlow problem: check your setup, give one verdict, and write a local bug report for a likely PRFlow bug, or for an undetermined verdict when you ask for one |
-| `/prflow:retrospective-weekly` | The weekly self-improvement loop ([details](#the-self-improving-loop)) |
+| `/prflow:retrospective-weekly` | The weekly retrospective ([details](#the-self-improving-loop)) |
 
 **Agents** (`agents/`): `spec-risk-investigator` checks request-specific assumptions and conditional failure paths before spec drafts an issue; `verification-list-worker` generates and checks spec's verification list without a shell; the review-engine pair `checklist-generator` and `checklist-verifier` build and verify the review engine's verification checklist; the five `pr-review-toolkit` reviewers (`code-reviewer`, `comment-analyzer`, `pr-test-analyzer`, `silent-failure-hunter`, `type-design-analyzer`) run the deep-dive review passes and `requesting-code-review` runs the final pass; `review-engine` runs that review for the fix loop, and `fix-delta-reviewer` reviews a fix's own diff; and the `/prflow:implement` agents handle intake (`implement-intake`), branch setup (`branch-setup`), the issue-claim audit (`issue-claim-auditor`), discovery and planning (`code-explorer`, `code-architect`), the review-and-fix worker (`review-fix-worker`), acceptance-criteria verification (`ac-claim-verifier`, `ac-evidence-verifier`), deferral drafting (`deferral-drafter`) and finalization (`implement-finalization`).
 
@@ -177,7 +177,7 @@ Common keys the skills read: documentation paths (`docs.internal`, `docs.externa
 
 ## The self-improving loop
 
-Every bot-authored PR leaves evidence — review comments, post-bot commits, CI signals, workpad state. Once a week, **`/prflow:retrospective-weekly`** reads the accumulated trail, finds failure patterns that recur, and files a **human-reviewed** issue proposing the smallest change that would prevent the next occurrence (a CLAUDE.md tweak, a skill rewrite, a missing doc, a new lint rule). You triage it, and it runs through the normal implement → review pipeline like any other change.
+Every bot-authored PR leaves evidence — review comments, post-bot commits, CI signals, workpad state. Once a week, **`/prflow:retrospective-weekly`** reads the accumulated trail, finds failure patterns that recur, and files a **human-reviewed** issue proposing the smallest change that would prevent the next occurrence (a CLAUDE.md tweak, a skill extension, a missing doc, a new lint rule). You triage it, and it runs through the normal implement → review pipeline like any other change.
 
 ```text
 /prflow:retrospective-weekly

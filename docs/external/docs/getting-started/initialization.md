@@ -54,6 +54,8 @@ The paths are your repository's, and the number of examples matches the number o
 
 Nothing here is committed for you. Initialization creates no Git commit on any path.
 
+**Note:** If no ignore rule in your repository covers `.prflow/tmp/`, for example because you replaced the scaffolded `.prflow/.gitignore`, `/prflow:implement` adds a `.prflow/tmp/.gitignore` holding `*`. That file ignores everything in `.prflow/tmp/`, itself included, so it never appears as a change to commit. An existing `.prflow/tmp/.gitignore` is left unchanged.
+
 ## What Initialization Writes
 
 <Accordion title="Configuration and schema">

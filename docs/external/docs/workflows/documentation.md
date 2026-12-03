@@ -47,10 +47,10 @@ Each step ends in exactly one of four outcomes, and the summary names one per st
 | --- | --- |
 | completed | The step ran to its own completion. |
 | skipped | Switched off by configuration. |
-| failed | The step errored. |
+| failed | The step errored, could not be loaded, or could not read or write the release-notes page. |
 | unestablished | Whether the step should run could not be determined. |
 
-The summary also lists the internal files added or edited, the public-doc impact list carried forward from step one, the external files added or edited and whether a release note was added or skipped, with the reason.
+The summary also lists the internal files added or edited, the public-doc impact list carried forward from step one, the external files added or edited and whether a release note was added or skipped, with the reason and anything else the release-notes step reported.
 
 <Warning>
   A failed or unestablished step is reported as itself, never rolled up into a clean pass. If a configuration read was refused rather than answered, the summary says `unestablished` and the step still runs, because the switches default to on. Read the summary; do not assume a run that finished did everything.

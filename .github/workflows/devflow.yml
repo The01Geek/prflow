@@ -641,7 +641,7 @@ jobs:
           EXTRA: ${{ needs.config.outputs.allowed_tools_extra }}
         run: |
           set -euo pipefail
-          # devflow-capability-manifest: region=command manifest_version=48 sha256=ed86adcbb2356bec4d53f1d0eb8f1bf85c79bf25a38e9b6056262b6193fdbf5a
+          # devflow-capability-manifest: region=command manifest_version=49 sha256=ed86adcbb2356bec4d53f1d0eb8f1bf85c79bf25a38e9b6056262b6193fdbf5a
           TOOLS='Read, Write, Edit, Glob, Grep, LS, Skill, Agent, SendMessage, TodoWrite, EnterPlanMode, ExitPlanMode, WebFetch, WebSearch, Bash(git add:*), Bash(git commit:*), Bash(git push:*), Bash(git pull:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git checkout:*), Bash(git cat-file:*), Bash(git hash-object:*), Bash(git branch:*), Bash(git stash:*), Bash(git rm:*), Bash(git mv:*), Bash(git restore:*), Bash(git revert:*), Bash(git blame:*), Bash(git ls-files:*), Bash(git grep:*), Bash(git rev-parse:*), Bash(git merge-base:*), Bash(git merge:*), Bash(gh pr edit:*), Bash(gh pr diff:*), Bash(gh pr view:*), Bash(gh pr ready:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(gh pr status:*), Bash(gh pr reopen:*), Bash(gh pr checkout:*), Bash(gh issue view:*), Bash(gh issue list:*), Bash(gh issue edit:*), Bash(gh issue reopen:*), Bash(gh issue status:*), Bash(gh search:*), Bash(gh label list:*), Bash(gh repo view:*), Bash(gh run view:*), Bash(gh run list:*), Bash(gh workflow view:*), Bash(gh workflow list:*), Bash(gh api repos/{owner}/{repo}/*), Bash(jq:*), Bash(.prflow/vendor/prflow/scripts/run-jq.sh:*), Bash(.prflow/vendor/prflow/scripts/config-get.sh:*), Bash(.prflow/vendor/prflow/scripts/workpad.py:*), Bash(.prflow/vendor/prflow/scripts/seed-review-progress.sh:*), Bash(.prflow/vendor/prflow/scripts/review-dirty-tree.sh:*), Bash(.prflow/vendor/prflow/scripts/compose-run-url.sh:*), Bash(.prflow/vendor/prflow/scripts/compose-run-key.sh:*), Bash(.prflow/vendor/prflow/scripts/verification-flight.py:*), Bash(.prflow/vendor/prflow/scripts/reception-record.py:*), Bash(.prflow/vendor/prflow/scripts/checkout-fingerprint.py:*), Bash(.prflow/vendor/prflow/scripts/parse-acs.py:*), Bash(.prflow/vendor/prflow/scripts/check-verified-premises.py:*), Bash(.prflow/vendor/prflow/scripts/preflight.py:*), Bash(.prflow/vendor/prflow/scripts/branch-for-issue.py:*), Bash(.prflow/vendor/prflow/scripts/update-branch-checkpoint.sh:*), Bash(.prflow/vendor/prflow/scripts/phase2-durability-checkpoint.sh:*), Bash(.prflow/vendor/prflow/scripts/file-deferrals.py:*), Bash(.prflow/vendor/prflow/scripts/match-deferrals.py:*), Bash(.prflow/vendor/prflow/scripts/normalize-verdicts.py:*), Bash(.prflow/vendor/prflow/scripts/resolve-review-overrides.py:*), Bash(.prflow/vendor/prflow/scripts/dismiss-stale-rejections.sh:*), Bash(.prflow/vendor/prflow/scripts/post-review-verdict.sh:*), Bash(.prflow/vendor/prflow/scripts/loop-verdict-marker.py:*), Bash(.prflow/vendor/prflow/scripts/prompt-surface-growth.py:*), Bash(.prflow/vendor/prflow/scripts/prompt-extension-arrival.py:*), Bash(.prflow/vendor/prflow/scripts/page-job-log.py:*), Bash(.prflow/vendor/prflow/lib/efficiency-trace.sh:*), Bash(.prflow/vendor/prflow/scripts/retro-helper.sh:*), Bash(.prflow/vendor/prflow/scripts/retro-outcome-record.py:*), Bash(.prflow/vendor/prflow/lib/scan.sh:*), Bash(.prflow/vendor/prflow/lib/materialize-retrospectives.sh:*), Bash(.prflow/vendor/prflow/lib/pattern-state.sh:*), Bash(.prflow/vendor/prflow/lib/actionable-patterns.sh:*), Bash(.prflow/vendor/prflow/lib/recurring-targets.sh:*), Bash(.prflow/vendor/prflow/lib/fetch-pr-context.sh:*), Bash(.prflow/vendor/prflow/lib/meta-issue.sh:*), Bash(.prflow/vendor/prflow/scripts/post-issue-comment.sh:*), Bash(.prflow/vendor/prflow/scripts/apply-labels.sh:*), Bash(.prflow/vendor/prflow/scripts/build-experiment-records.py:*), Bash(.prflow/vendor/prflow/scripts/implement-run-report.py:*), Bash(gh auth status:*), Bash(true:*), Bash(trap:*), Bash(pip install:*), Bash(pip:*), Bash(python:*), Bash(python3:*), Bash(python -m:*), Bash(python3 -m:*), Bash(ruff:*), Bash(ruff check:*), Bash(ruff format:*), Bash(pytest:*), Bash(mypy:*), Bash(grep:*), Bash(rg:*), Bash(find:*), Bash(wc:*), Bash(sort:*), Bash(uniq:*), Bash(cut:*), Bash(tr:*), Bash(xargs:*), Bash(awk:*), Bash(sed:*), Bash(diff:*), Bash(comm:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(less:*), Bash(ls:*), Bash(tree:*), Bash(file:*), Bash(stat:*), Bash(date:*), Bash(pwd:*), Bash(realpath:*), Bash(dirname:*), Bash(basename:*), Bash(which:*), Bash(type:*), Bash(echo:*), Bash(printf:*), Bash(test:*), Bash(touch:*), Bash(mkdir:*), Bash(rmdir:*), Bash(rm:*), Bash(mv:*), Bash(cp:*), Bash(mktemp:*), Bash(cmp:*), Bash(.prflow/vendor/prflow/scripts/load-prompt-extension.sh:*), Bash(*/load-prompt-extension.sh:*), Bash(.prflow/vendor/prflow/scripts/render-prompt-extension.sh:*), Bash(*/render-prompt-extension.sh:*), Bash(tee:*)'
           # Union the vendored plugin's own helper grants into the baked list (issue #352).
           # Capture as RESOLVED, never a second TOOLS= (the generated-region --check refuses it);
@@ -1956,11 +1956,11 @@ jobs:
           echo "::notice::verdict post failed on both channels: $FAILED (check said: ${LINE:-<no output>})"
           # verdict-post failed read END
 
-      # Mint a fresh App token for bounded retries of failed, non-cancelled review-only runs.
+      # Mint a fresh App token for the review stall backstop's bounded retries and the persist step's git.
       # Without an App the dead-run record remains, but no recursive GITHUB_TOKEN retry is possible.
       - name: Mint review-backstop token (optional)
         id: backstop-token
-        if: ${{ always() && startsWith(needs.gate.outputs.command, '/prflow:review ') && (steps.engine.outputs.is_error == 'true' || steps.claude.outcome == 'failure' || (!cancelled() && steps.verdict-post.outputs.failed == 'true')) && vars.DEVFLOW_APP_ID != '' }}
+        if: ${{ always() && (steps.app-token.outputs.token != '' || (startsWith(needs.gate.outputs.command, '/prflow:review ') && (steps.engine.outputs.is_error == 'true' || steps.claude.outcome == 'failure' || (!cancelled() && steps.verdict-post.outputs.failed == 'true')) && vars.DEVFLOW_APP_ID != '')) }}
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.DEVFLOW_APP_ID }}
@@ -2252,8 +2252,30 @@ jobs:
           # Use a job-lifetime token for PR resolution; supply the final engine outcome to the floor.
           DEVFLOW_ENGINE_OUTCOME: ${{ steps.claude.outcome }}
           GH_TOKEN: ${{ github.token }}
+          # Keep the app-token test: a review-only GITHUB_TOKEN checkout must never push as the primary App.
+          PERSIST_GIT_TOKEN: ${{ (steps.app-token.outputs.token != '' && steps.backstop-token.outputs.token) || github.token }}
         run: |
           set +e
+          # The agent action restores checkout's job-start credential header; an App token there expires after an hour.
+          # On git 2.31+ these entries replace it for this step's git; without the empty reset entry git sends both.
+          PERSIST_B64=""
+          [ -n "${PERSIST_GIT_TOKEN:-}" ] && PERSIST_B64="$(python3 -c 'import base64, os; print(base64.b64encode(("x-access-token:" + os.environ["PERSIST_GIT_TOKEN"]).encode()).decode(), end="")')"
+          PERSIST_CFG_N="${GIT_CONFIG_COUNT:-0}"
+          case "$PERSIST_CFG_N" in ''|*[!0-9]*) PERSIST_CFG_N="" ;; esac
+          if [ -z "$PERSIST_B64" ]; then
+            echo "::warning::observability backstop: no git token could be encoded; the persist push keeps the checkout credential"
+          else
+            echo "::add-mask::$PERSIST_B64"
+            if [ -z "$PERSIST_CFG_N" ]; then
+              echo "::warning::observability backstop: GIT_CONFIG_COUNT is not a number, which git rejects; no header added"
+            else
+              PERSIST_CFG_N=$((10#$PERSIST_CFG_N))
+              export "GIT_CONFIG_KEY_$PERSIST_CFG_N=http.${GITHUB_SERVER_URL}/.extraheader" "GIT_CONFIG_VALUE_$PERSIST_CFG_N=" \
+                "GIT_CONFIG_KEY_$((PERSIST_CFG_N + 1))=http.${GITHUB_SERVER_URL}/.extraheader" \
+                "GIT_CONFIG_VALUE_$((PERSIST_CFG_N + 1))=AUTHORIZATION: basic $PERSIST_B64" \
+                "GIT_CONFIG_COUNT=$((PERSIST_CFG_N + 2))"
+            fi
+          fi
           HELPER=.prflow/vendor/prflow/lib/efficiency-trace.sh
           [ -f "$HELPER" ] || { echo "::warning::observability backstop: $HELPER missing; skipped"; exit 0; }
           # Harness-side cost floor (issue #475): the glue helper runs the execution-file
@@ -2274,10 +2296,17 @@ jobs:
           DEVFLOW_RUN_PROFILE=""
           if [ -f "$FLOOR" ]; then
             COST_FILE="${RUNNER_TEMP:-/tmp}/devflow-harness-cost-$$.json"
-            # The glue prints four eval-able env assignments (PR, class, issue number,
-            # no-PR reason) to stdout and
-            # writes the cost JSON to $COST_FILE; its breadcrumbs go to the step log.
-            eval "$(bash "$FLOOR" "${EXECUTION_FILE:-}" "${DEVFLOW_COMMAND:-}" "${DEVFLOW_CANDIDATE_NUMBER:-}" "$COST_FILE")"
+            # The glue prints four KEY='value' lines (PR, class, issue number, no-PR
+            # reason), writes the cost JSON to $COST_FILE and sends its breadcrumbs to the
+            # step log. Parse the lines, never eval them: only these four names are set and
+            # no value is executed, whichever prflow_version the vendored glue comes from.
+            while IFS='=' read -r FLOOR_KEY FLOOR_VAL; do
+              FLOOR_VAL="${FLOOR_VAL#\'}"; FLOOR_VAL="${FLOOR_VAL%\'}"
+              case "$FLOOR_KEY" in
+                DEVFLOW_EXECUTION_PR|DEVFLOW_COMMAND_CLASS|DEVFLOW_ISSUE_NUMBER|DEVFLOW_NO_PR_REASON)
+                  printf -v "$FLOOR_KEY" '%s' "$FLOOR_VAL" ;;
+              esac
+            done <<< "$(bash "$FLOOR" "${EXECUTION_FILE:-}" "${DEVFLOW_COMMAND:-}" "${DEVFLOW_CANDIDATE_NUMBER:-}" "$COST_FILE")"
             [ -s "$COST_FILE" ] && DEVFLOW_EXECUTION_COST="$(cat "$COST_FILE")"
             rm -f "$COST_FILE"
           else

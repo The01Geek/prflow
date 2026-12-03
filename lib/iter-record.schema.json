@@ -179,7 +179,7 @@
         "reason": {"type": ["string", "null"]},
         "checklist_skipped": {"type": ["string", "null"]},
         "phase3_findings": {"type": ["array", "null"], "items": {"type": "object"}},
-        "phase2_fails": {"type": ["array", "null"]},
+        "phase2_fails": {"type": ["array", "null"], "items": {"type": "object"}, "description": "Each row is the checklist FAIL item object from the shadow engine return, not its id."},
         "promoted_to_iter_next": {"type": ["boolean", "null"]},
         "shadow_synthesized": {"type": ["boolean", "null"]},
         "provenance_unestablished": {"type": ["boolean", "null"]}

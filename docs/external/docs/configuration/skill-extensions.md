@@ -100,6 +100,24 @@ For a cloud run, also grant the command you named. Installing a tool or naming i
 
 Expected result on the next `/prflow:implement` run: the workpad's `Skill extension resolved` line shows the extension loaded (see [Check That It Was Applied](#check-that-it-was-applied)), the run uses `make verify` as its verification command, opens the pull request with a "Rollback" section and refuses to edit a shipped migration, proposing a new migration file instead. See [Tool Permissions](/docs/configuration/tool-permissions) for the grant format.
 
+<Accordion title="Verify against a live service">
+  If your repository has no test suite, or can only be checked against a live service such as a SQL database, name that check in `.prflow/skill-extensions/implement.md`. Without one, a run can stop Blocked at its final verification.
+
+  - Name one command. Several checks can sit behind it.
+  - Make it run as its own first word, such as `make verify` or a checked-in executable script. Never write `bash <path>`.
+  - Say which live service it depends on.
+  - Make it exit non-zero when any check fails.
+  - PRFlow runs it again on the final tree, so the command must itself keep any rollback you rely on, such as wrapping its changes in a transaction it rolls back. PRFlow does not check that your data survives.
+  - Keep `.prflow/tmp/` git-ignored. [`/prflow:init`](/docs/getting-started/initialization) writes that rule.
+  - Make the command write nothing into the checkout.
+
+  ```markdown
+  ## Verification
+
+  Run `make verify` as the verification command. It needs the SQL Server named in `DB_HOST` and runs every seed script inside a transaction that it rolls back.
+  ```
+</Accordion>
+
 <Accordion title="Name the feature branch">
   `/prflow:implement` names its branch `issue-<number>-<title-slug>` by default. Your implement extension can describe your own convention in prose. PRFlow has no template language: the agent that sets up the branch follows your rule. An exact branch name is a rule with one answer.
 
@@ -117,7 +135,7 @@ Expected result on the next `/prflow:implement` run: the workpad's `Skill extens
 <Accordion title="Two headings the spec extension treats specially">
   `/prflow:spec` reads two headings in `.prflow/skill-extensions/spec.md` by name, in addition to using the whole file as instructions.
 
-  A section headed exactly `## Audit dimensions` is added to the standard audit checklist. PRFlow applies it to its own draft before the first audit round, and each audit round's auditor receives it too. PRFlow's question round can ask you for a fact a dimension needs that the investigation could not establish, every part in one question. Use it to teach the drafter and the auditor the assumptions your issues must respect. See [Approval Points](/docs/workflows/spec#approval-points) for audit preparation.
+  A section headed exactly `## Audit dimensions` is added to the standard audit checklist. PRFlow writes its draft against it, and each audit round's auditor receives it too. PRFlow's question round can ask you for a fact a dimension needs that the investigation could not establish, every part in one question. Use it to teach the drafter and the auditor the assumptions your issues must respect. See [Approval Points](/docs/workflows/spec#approval-points) for when the audit pauses.
 
   The agents that investigate before the draft is written read the whole extension, a section headed `## Evidence axes` included. Use it to name the kinds of evidence a draft must cover for your repository.
 

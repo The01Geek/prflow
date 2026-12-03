@@ -57,7 +57,7 @@ Subcommands:
                  tracked file differs from HEAD (with none, it is `ok` and `dirty_detail`
                  names the cause). A shadow entry then migrates its sibling write directory
                  into the run root, replacing files and merging directories without rewriting
-                 bytes, except that it leaves the sibling's source views and staging folders
+                 bytes, except that it leaves the sibling's source view folders
                  where they are; an absent sibling is a no-op. A failed migration emits status
                  error with the restoration fields, so an unestablished reset still stops the
                  loop. It then deletes the run root's source views as `views-remove` does and,
@@ -78,10 +78,12 @@ Subcommands:
                  ran Step 1 (iter-<N-1>.json's unless that record is promoted) and
                  `prior-findings-iter-N.json` (iter-<N-1>'s findings plus each earlier
                  record's unapplied ones, tagged `iter`).
-    views-remove `--run-dir DIR`: delete the `view-head`, `view-base` and their `.tmp` staging
-                 folders of DIR, a run folder holding `engine-setup.json`, never following a link, and print `{"status": "ok"}`, plus
-                 `views_left` listing each path it could not delete when there is one (its
-                 cause goes to stderr).
+    views-remove `--run-dir DIR`: delete every source view folder of DIR (`view-<revision>-<token>`,
+                 and an earlier version's `view-<revision>` and `.tmp` staging folder), a run folder
+                 holding `engine-setup.json`, never following a link, and print `{"status": "ok"}`, plus
+                 `views_left` listing each path it could not delete or list when there is one (its
+                 cause goes to stderr). It and entry-close time each removal call for the
+                 setup's timing record (`_add_removal` owns when it is written).
                  Parsed by hand: every refused operand prints a status `error` line and exits 2.
 
 Output is one JSON object whose `status` is `ok`/`mismatch`/`unresolved` (branch-sync), `ok`
@@ -106,6 +108,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -124,7 +127,7 @@ try:
     _repo_root = _reio._repo_root
     _slug = _reio._slug
     SAFE_COMPONENT_RE = _reio.SAFE_COMPONENT_RE
-    _VIEW_DIRS = [_reio.view_dir_names(revision) for revision in _reio.VIEW_REVISIONS]
+    _is_view_dir_name = _reio.is_view_dir_name
     # Loading the sibling above put scripts/ on sys.path; verdict_report is the severity ladder's one home.
     from tree_removal import climbs, describe, remove_tree
     from verdict_report import SEVERITIES
@@ -697,16 +700,54 @@ def _remove(path):
         path.unlink(missing_ok=True)
 
 
-_VIEW_NAMES = frozenset(name for names in _VIEW_DIRS for name in names)
+def _add_removal(run_dir, removal):
+    """Add `removal` to the timing record of the setup `engine-setup.json` names (its
+    `phase1_work_dir` token) when that record holds none yet. No setup record, no token or no
+    timing record adds nothing; a setup record or timing record that cannot be read, a timing
+    record with no removal field, or one that cannot be rewritten, is one stderr line. Never a stop."""
+    fs_dir = _reio._fs_path(run_dir)
+    setup, why = _json_object(fs_dir / 'engine-setup.json')
+    if setup is None and why != 'missing':
+        sys.stderr.write(f'engine-timing: removal seconds not recorded: engine-setup.json in '
+                         f'{_shown(str(run_dir))} is {why}\n')
+        return
+    name = _reio.timing_record_name((setup or {}).get('phase1_work_dir'))
+    if name is None or not os.path.lexists(fs_dir / name):
+        return
+    path = fs_dir / name
+    record, why = _json_object(path)
+    if record is not None and 'removal' not in record:
+        why = 'no removal field'
+    if record is not None and why is None:
+        if record['removal'] is not None:
+            return
+        record['removal'] = removal
+        try:
+            _reio._write_atomic(path, json.dumps(record) + '\n')
+            return
+        except EngineStop as stop:
+            why = stop.reason
+    sys.stderr.write(f'engine-timing: removal seconds not recorded in {_shown(str(path))}: {why}\n')
 
 
 def _remove_views(run_dir, extra=()):
-    """Delete `run_dir`'s source views and their staging folders, then each `extra` tree; return
-    `{'views_left': [...]}` naming each path left, or `{}`, writing each left path's cause to
-    stderr. A linked view is left, never followed."""
-    reasons = {}
-    targets = [run_dir / name for names in _VIEW_DIRS for name in names] + list(extra)
-    left = [p for target in targets for p in remove_tree(target, reasons)]
+    """Delete every folder of `run_dir` whose name is a source view's, then each `extra` tree;
+    return `{'views_left': [...]}` naming each path left (`run_dir` itself when listing it fails
+    for any reason but its absence), or `{}`, writing each left path's cause to stderr. A linked view is left, never
+    followed. Each removal call is timed for _add_removal."""
+    reasons, left, removal, names = {}, [], [], []
+    try:
+        names = sorted(c.name for c in _reio._fs_path(run_dir).iterdir() if _is_view_dir_name(c.name))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        left.append(str(run_dir))
+        reasons[str(run_dir)] = exc
+    for target in [run_dir / name for name in names] + list(extra):
+        start = time.perf_counter()
+        left += remove_tree(target, reasons)
+        removal.append({'path': target.name, 'seconds': round(time.perf_counter() - start, 6)})
+    _add_removal(run_dir, removal)
     for path in left:
         sys.stderr.write(f'views left: {_shown(path)}: {describe(reasons.get(path)) or "cause not reported"}\n')
     return {'views_left': [_shown(p) for p in left]} if left else {}
@@ -774,7 +815,7 @@ def _merge_shadow(src, dst, shown, partial=True):
 
 
 def _migrate_shadow(run_root):
-    """Merge `<run_root>-shadow`, minus its source views and their staging folders, into
+    """Merge `<run_root>-shadow`, minus its source view folders, into
     `run_root`; return the sibling's plain path, holding only those views for the caller to
     delete in place, or None when it is absent."""
     plain = Path(str(run_root) + '-shadow')
@@ -783,7 +824,7 @@ def _migrate_shadow(run_root):
         if not (shadow.exists() or shadow.is_symlink()):
             return None
         linked = shadow.is_symlink()
-        children = [] if linked else [c for c in shadow.iterdir() if c.name not in _VIEW_NAMES]
+        children = [] if linked else [c for c in shadow.iterdir() if not _is_view_dir_name(c.name)]
     except OSError as exc:
         raise _run_dir_stop('migrate shadow path', plain, exc) from exc
     if linked:

@@ -58,7 +58,7 @@ Arguments follow the skill name, separated by spaces. Square brackets below mean
 | `prflow:pr-description` | `[issue-number]` | Writes or updates the pull-request description for the current branch. |
 | `prflow:docs` | none | Updates internal docs, external docs and release notes together. |
 | `prflow:docs-verify` | `<topic>` | Checks whether the documentation for one named topic is accurate. |
-| `prflow:retrospective-weekly` | none | Runs the weekly self-improvement loop over recently merged pull requests. |
+| `prflow:retrospective-weekly` | none | Runs the weekly retrospective over recently merged pull requests. |
 | `prflow:init` | none | Scaffolds or refreshes this repository's `.prflow/` configuration. |
 
 The narrower documentation commands `docs-sync-internal`, `docs-sync-external`, `docs-bootstrap-internal`, `docs-bootstrap-external` and `docs-release-notes` take no arguments either. See [Workflow Guides](/docs/workflows/index) for what each one produces.

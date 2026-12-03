@@ -1,6 +1,6 @@
 ---
 name: retrospective-audit
-description: "Stage B of /prflow:retrospective-weekly: given a most-recent-first subset of one recurring pattern's occurrence-PR context bundles (bounded by audit_bundle_cap), re-derive the root cause and return one JSON object carrying a ranked `findings` array (one to three sub-patterns) — no edits, no worktree. Invoked as a subagent — do not call it directly."
+description: "Stage B of /prflow:retrospective-weekly: given a most-recent-first subset of one recurring pattern's occurrence-PR context bundles (bounded by audit_bundle_cap), re-derive the root cause and return one JSON object carrying a ranked `findings` array (§ 5) — no edits, no worktree. Invoked as a subagent — do not call it directly."
 disable-model-invocation: true
 ---
 
@@ -14,7 +14,7 @@ You are given:
 2. The pattern metadata: `{tag, slug, category, occurrence_count, status, first_seen, last_seen, occurrences: [{pr, ts, verdict, summary, descriptors, suggested_interventions}], descriptors: [<string>, ...]}` — where `tag`/`slug` is the coarse category (`incomplete-edit`, `doc-accuracy`, …), the category-level `descriptors` is the union of the occurrences' free-text descriptions of what actually went wrong, and each element of `occurrences[]` carries that occurrence's own `summary` (a string or null), `descriptors` (an array), and `suggested_interventions` (an array) as recorded on its corpus entry — so you can cluster sub-patterns from per-occurrence attribution without reopening every context bundle (see § 1). The pattern object is handed to you by path on disk, not inlined into your prompt.
 3. Read the candidate-surfaces catalog at `[[PLUGIN_ROOT]]/lib/intervention-surfaces.md` with your file-read tool for the surfaces to propose against.
 
-Your only stdout output is exactly one JSON object carrying a `findings` array of one to three sub-pattern findings (see § 5). Make no edits, run no `git` commands, do not commit, push, open PRs, or file issues — the orchestrator files one issue per finding from the JSON you return.
+Your only stdout output is exactly one JSON object carrying a `findings` array (see § 5). Make no edits, run no `git` commands, do not commit, push, open PRs, or file issues — the orchestrator files one issue per finding from the JSON you return.
 
 Hard rules:
 - One pattern per invocation. One proposed change per finding (up to three findings, see § 5). No bundled fixes.
@@ -37,15 +37,15 @@ Read every bundled occurrence PR's primary sources in full: `pr` (body + title),
 
 Write your own one-paragraph root-cause restatement — do NOT trust the retrospective's `summary` field alone. The original retrospective LLM may have hallucinated.
 
-The pattern's category is coarse (one of a small fixed vocabulary). The `descriptors[]` you were handed — both the category-level union and each occurrence's own `summary`/`descriptors`/`suggested_interventions` — are the free-text descriptions of what actually went wrong. Read them: a single coarse category often lumps two or three genuinely distinct sub-patterns. When it does, return each distinct sub-pattern as its own finding (see § 5), ranked with the dominant one first (most occurrences / clearest single fix). Do not fold the others into prose and drop them — each finding gets its own filing key and its own lifecycle, so a sub-pattern you decline to make dominant is tracked, not forgotten. When you name a finding, reuse the descriptor wording verbatim — the exact free-text phrase from the corpus that identifies the failure mode — rather than paraphrasing it, so the finding's `subslug` and title name the fixable thing the maintainer will recognize. Each finding proposes one change; the array is at most three tightly-scoped findings, never one category-sized grab-bag.
+The pattern's category is coarse (one of a small fixed vocabulary). The `descriptors[]` you were handed — both the category-level union and each occurrence's own `summary`/`descriptors`/`suggested_interventions` — are the free-text descriptions of what actually went wrong. Read them: a single coarse category often lumps two or three genuinely distinct sub-patterns. When it does, return each distinct sub-pattern as its own finding (see § 5), ranked with the dominant one first (most occurrences / clearest single fix). Do not fold the others into prose and drop them — each finding gets its own filing key and its own lifecycle. When you name a finding, reuse the descriptor wording verbatim — the exact free-text phrase from the corpus that identifies the failure mode — rather than paraphrasing it, so the finding's `subslug` and title name the fixable thing the maintainer will recognize. Each finding proposes one change; the array is at most three tightly-scoped findings, never one category-sized grab-bag.
 
 Flag explicitly any divergence from the retrospective `summary`s you can infer. Reviewer pushback in `pr_comments`/`pr_reviews` and clarifying context in `issue.comments` often contradicts the retrospective's machine-generated summary; surface those divergences in the provenance section so reviewers can recalibrate.
 
 Diagnostic check (input to the root cause, not a routing gate). While deriving the root cause, run these four questions over the occurrences — their answers sharpen the diagnosis and the proposed change, and route nowhere (the implement run, not this audit, picks and applies the surface):
 
 - Retrospective hallucination? Does the retrospective's `summary` contradict the primary-source evidence (PR/issue bodies, comments, reviews)? If so, the fix is in the consumer's own retrospective output.
-- Category vocabulary wrong? Did failures get forced into `other`, or a category that doesn't fit? If so, the fix is in the consumer's own retrospective configuration.
-- Missing primary source? Did the retrospective miss context (a referenced PR, a CI log, a doc, an issue-comment thread) that would have changed the diagnosis? If so, the fix is in the consumer's own primary-source bundle.
+- Category vocabulary wrong? Did failures get forced into `other`, or a category that doesn't fit?
+- Missing primary source? Did the retrospective miss context (a referenced PR, a CI log, a doc, an issue-comment thread) that would have changed the diagnosis?
 - Threshold mis-tuned? Are useful patterns suppressed by `cooldown_days` / `min_occurrences` / the filing back-pressure caps (`max_issues_per_run` / `max_open_issues` / `max_open_per_category`), or surfaced too aggressively? If so, the fix may be in `.prflow/config.json`.
 
 ---
@@ -53,6 +53,8 @@ Diagnostic check (input to the root cause, not a routing gate). While deriving t
 ## § 2 — Pick the proposed change
 
 Read `[[PLUGIN_ROOT]]/lib/intervention-surfaces.md` with your file-read tool. From those surfaces — or beyond them — pick the highest-leverage, smallest-blast-radius single concrete change to propose. The proposal must be one change, not a set of bullet points. Any surface the consumer owns is fair game (its documentation, its `CLAUDE.md`, its configuration, its lint and CI rules, its application code) — you are writing a spec for a human-reviewed implement run. When the re-derived root cause is a drift, desync, or coupled-mirror class — a fact that must be kept identical across multiple sites and drifted — prefer the proposal that collapses those sites to a single canonical source over one that adds a new pin plus a mirror copy: single-sourcing removes the drift's cause, whereas a fresh pin+mirror grows the very apparatus that produced it.
+
+Fix outside the repository. For each sub-pattern you would return, decide from the bundles whether the failure's fix lies outside the repository, as the catalog's *Fix outside the repository* section defines it. For a sub-pattern whose fix lies outside, return a finding proposing a change to a surface the repository owns (for example a configuration key or a skill extension) when one would avoid the failure, and otherwise drop the sub-pattern, naming it in § 5's `dropped` — an exception to § 1's rule against dropping one. When it is unclear whether a change to an owned surface would avoid the failure, drop the sub-pattern.
 
 Conflict check: search the existing rules, skills, and docs for anything that contradicts your proposed change. If you find a conflict, reframe as "strengthen rule X" rather than "add rule Y". Document the conflict (or its explicit absence) in the issue body.
 
@@ -121,10 +123,10 @@ No-options rule: the issue sections have no unresolved implementation decision a
 
 ## § 5 — Return contract
 
-Print exactly one JSON object to stdout and stop. It carries a `findings` array of one to three elements, ranked with the dominant finding first:
+Print exactly one JSON object to stdout and stop. It carries a `findings` array of one to three elements, ranked with the dominant finding first — or an empty array when § 2's outside-the-repository rule dropped every sub-pattern, and only then:
 
 ```json
-{"findings": [{"subslug", "title", "body", "evidence_prs", "rationale", "projection_disposition", "unmatched_desired_behavior"}, ...]}
+{"findings": [{"subslug", "title", "body", "evidence_prs", "rationale", "projection_disposition", "unmatched_desired_behavior"}, ...], "dropped": [{"subslug", "reason"}, ...]}
 ```
 
 Each element of `findings`:
@@ -137,9 +139,8 @@ Each element of `findings`:
 - `unmatched_desired_behavior` — exactly an empty JSON array after the final composition audit. Never omit it or return a finding while it is non-empty.
 
 Top-level:
-- `extension_unreadable` *(optional)* — include this one string key only when the consumer prompt-extension file was present but could not be read; its value names the path and the read failure. Omit it in every other case. The return stays exactly one JSON object — the `findings` array plus at most this optional key — with nothing else on stdout.
-
-For a pattern whose `categories` include `tooling-gap`, the finding's `body` names the plugin behavior at fault and proposes no change to a repository surface, stating the issue is to be forwarded to the plugin's maintainers; the finding is otherwise eligible, so the orchestrator files it rather than recording an empty-findings skip.
+- `dropped` *(optional)* — one element per sub-pattern § 2's outside-the-repository rule dropped: its `subslug`, formed as a finding's, and a one-sentence `reason` naming where the fix lies and why no owned-surface change would avoid the failure, or that this is unclear. Omit it when that rule dropped nothing.
+- `extension_unreadable` *(optional)* — include this one string key only when the consumer prompt-extension file was present but could not be read, or a file it tells you to read could not be read; its value names the path and the read failure. Omit it in every other case. The return stays exactly one JSON object — the `findings` array plus at most these two optional keys — with nothing else on stdout.
 
 There is no `excluded` field, no `targets[]`, no PR. You return a spec; you do not edit.
 
@@ -163,4 +164,4 @@ BODY1="$(mktemp)"; BODY2="$(mktemp)"   # one per finding — never a fixed share
    ]}'
 ```
 
-This worked example shows the **two-finding** case. For **one** finding, drop the `sub2`/`t2`/`b2`/`prs2`/`r2` flags, the second `mktemp`, and the second array element. For **three**, add a third `sub3`/`t3`/`b3`/`prs3`/`r3` flag group, a third `mktemp`, and a third array element, following the same shape. Emit **one** array element when the category is a single fixable thing, up to **three** when it lumps distinct sub-patterns — dominant first. Print the `jq` output and stop.
+This worked example shows the **two-finding** case. For **one** finding, drop the `sub2`/`t2`/`b2`/`prs2`/`r2` flags, the second `mktemp`, and the second array element. For **three**, add a third `sub3`/`t3`/`b3`/`prs3`/`r3` flag group, a third `mktemp`, and a third array element, following the same shape. For **none**, use `findings: []`. For each sub-pattern § 2 dropped, add a `--arg dsubN "<subslug>" --arg dwhyN "<reason>"` pair and a `{subslug:$dsubN, reason:$dwhyN}` element to a top-level `dropped` array. Emit **one** array element when the category is a single fixable thing, up to **three** when it lumps distinct sub-patterns — dominant first. Print the `jq` output and stop.

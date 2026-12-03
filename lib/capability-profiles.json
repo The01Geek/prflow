@@ -1,5 +1,5 @@
 {
-  "manifest_version": 48,
+  "manifest_version": 49,
   "readme": [
     "This manifest is the single source of truth for PRFlow's cloud capability policy:",
     "which tools/commands each execution tier (review, implement, command) may run.",
@@ -212,7 +212,6 @@
       "Bash(.prflow/vendor/prflow/scripts/validate-review-fix-handoff.py:*)",
       "Bash(.prflow/vendor/prflow/scripts/preflight.py:*)",
       "Bash(.prflow/vendor/prflow/scripts/branch-for-issue.py:*)",
-      "Bash(.prflow/vendor/prflow/scripts/pr-note-block.py:*)",
       "Bash(.prflow/vendor/prflow/scripts/update-branch-checkpoint.sh:*)",
       "Bash(.prflow/vendor/prflow/scripts/phase2-durability-checkpoint.sh:*)",
       "Bash(.prflow/vendor/prflow/scripts/file-deferrals.py:*)",

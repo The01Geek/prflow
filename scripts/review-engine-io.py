@@ -12,18 +12,25 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                    counts and mechanical flags, mint Phase 1's work directory
                    (`phase1_work_dir`) and, when the diff splits into more than one
                    checklist batch (`_batch_groups`), write each batch's slice of the
-                   published diff (`batches`: `k`,
+                   published diff, a deleted file's section as its header lines only
+                   (`batches`: `k`,
                    `first`/`last` into `files`, `slice` path; a slice that cannot be
                    written or re-counts wrong is `unavailable` with a warning, never a
                    stop), materialize both source views (`views`), resolve the PR fields
                    and the related issue, resolve `dependency_sources` (below), and
                    persist `engine-setup.json` in the run
-                   directory. Prints `record:<path>` on success; on `empty` or a stop,
+                   directory, then `engine-timing-<token>.json` (each view's step seconds,
+                   file count and bytes, and the build identity; a failed write is a stderr
+                   line). Prints `record:<path>` on success; on `empty` or a stop,
                    the result JSON. Modes:
                      pr             the PR's own diff from `gh pr diff` and its fields from
                                     `gh pr view` (standalone review; no checkout of the
                                     PR head; a head or base commit missing locally is
-                                    fetched once);
+                                    fetched once); when the last line of gh's stderr
+                                    holds `too_large`, the local diff
+                                    `<baseRefOid>...<headRefOid>` instead, with a warning,
+                                    or a stop naming the refusal when it cannot be built
+                                    (for example, no merge base in the checkout);
                      head-override  `git diff <PR base>...HEAD` (the fix loop's checkout);
                                     the base branch comes from `gh pr view` unless
                                     `--base-branch` passes it, and `--base-sha`, else
@@ -104,20 +111,22 @@ caller off the cloud tier retries through its own anchored copy).
 import argparse
 import errno
 import glob
+import hashlib
 import json
 import os
 import re
 import reprlib
 import secrets
-import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 # A test loader using importlib.util.spec_from_file_location does not put scripts/ on
 # sys.path, so the sibling import below would fail without this.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tree_removal import _extended_path
+from tree_removal import _extended_path, describe, remove_tree
 
 # The gh binary, resolved as workpad.py resolves it; fresh_gh_env keeps a native-Windows
 # call on the refreshed token (optional for a standalone deployment, as in workpad.py).
@@ -205,10 +214,22 @@ GIT_MODE_SUBMODULE = '160000'
 # A Git LFS pointer blob opens with this spec line; it is recorded as a pointer, its small
 # pointer bytes stored, never resolved to the large object it names.
 LFS_POINTER_PREFIX = b'version https://git-lfs.github.com/spec/'
+# The most bytes of one file a view build reads at once, and the longest batch header it reads.
+CATFILE_CHUNK = 1 << 20
+CATFILE_HEADER_LIMIT = 1024
+# A per-entry timing-and-identity record at the run folder's top level (named by timing_record_name).
+TIMING_RECORD_PREFIX = 'engine-timing-'
+# What the build digest covers, relative to the plugin root this file runs from.
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+DIGEST_FOLDERS = ('scripts', 'agents', 'skills', 'lib')
+REPARSE_TAG_JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module defines it only on Windows
 # The view's name rule. Only the rule gate reads this, never _fs_path, so a test
 # can switch the rule on for any host without changing how the view is written.
 WINDOWS_NAME_RULE = os.name == 'nt'
 WINDOWS_RESERVED_CHARS = frozenset('<>:"|?*') | frozenset(map(chr, range(32)))
+# Access denied, sharing violation, directory not empty: what a short-lived handle on a new file raises.
+LOCK_WINERRORS = frozenset((5, 32, 145))
+LOCK_RETRY_MS = 10_000
 
 
 STOP_STEPS = frozenset((
@@ -283,9 +304,29 @@ def _reachable(base, root):
     return _git(['merge-base', base, 'HEAD'], root).returncode == 0
 
 
+def _pin_commit(commit_arg, pr, root):
+    """(the full commit id, '') for `commit_arg`, or ('', why it is unavailable); retried once
+    after fetching refs/pull/<pr>/head when no full commit id resolves and `pr` is numeric."""
+    def pin():
+        proc = _git(['rev-parse', '--verify', f'{commit_arg}^{{commit}}'], root)
+        commit = proc.stdout.decode('ascii', 'replace').strip()
+        return proc, commit if proc.returncode == 0 and HEX40_RE.match(commit) else ''
+
+    proc, commit = pin()
+    if commit or not (pr and pr.isdigit()):
+        return commit, '' if commit else _err(proc)
+    fetch = _git(['fetch', 'origin', f'refs/pull/{pr}/head'], root)
+    proc, commit = pin()
+    if commit:
+        return commit, ''
+    return '', (f'fetching refs/pull/{pr}/head failed: {_err(fetch)}' if fetch.returncode
+                else f'fetching refs/pull/{pr}/head did not bring it: {_err(proc)}')
+
+
 def _gh(argv, root, stdout=subprocess.PIPE):
-    """(returncode, stdout bytes or None, last stderr line) of one gh call; a gh that cannot
-    start is rc 127 with the OS error as its reason, never a traceback."""
+    """(returncode, stdout bytes, last stderr line) of one gh call (stdout b'' when redirected);
+    a gh that cannot start is rc 127, stdout None and the OS error as its reason, never a
+    traceback."""
     try:
         proc = subprocess.run(
             [GH, *argv], cwd=root, stdout=stdout, stderr=subprocess.PIPE,
@@ -293,7 +334,7 @@ def _gh(argv, root, stdout=subprocess.PIPE):
             env=fresh_gh_env({**os.environ, 'GIT_TERMINAL_PROMPT': '0'}))
     except OSError as exc:
         return 127, None, str(exc)
-    return proc.returncode, proc.stdout, _err(proc)
+    return proc.returncode, b'' if proc.stdout is None else proc.stdout, _err(proc)
 
 
 def _json_object(raw, what):
@@ -426,8 +467,8 @@ def _resolve_base(mode, branch, base_sha, configured, root, warnings):
     return base
 
 
-def _name_status(pinned, root):
-    proc = _git(['diff', '--name-status', '-z', f'{pinned}...HEAD'], root)
+def _name_status(pinned, root, head='HEAD'):
+    proc = _git(['diff', '--name-status', '-z', f'{pinned}...{head}'], root)
     if proc.returncode != 0:
         raise Stop('producer', _err(proc))
     fields = proc.stdout.split(b'\0')
@@ -443,8 +484,8 @@ def _name_status(pinned, root):
     return rows
 
 
-def _numstat(pinned, root):
-    proc = _git(['diff', '--numstat', '-z', f'{pinned}...HEAD'], root)
+def _numstat(pinned, root, head='HEAD'):
+    proc = _git(['diff', '--numstat', '-z', f'{pinned}...{head}'], root)
     if proc.returncode != 0:
         raise Stop('numstat', _err(proc))
     fields = proc.stdout.split(b'\0')
@@ -682,11 +723,30 @@ def _scan_added(published):
     return has_new_types, added_code, hints, truncated
 
 
+def _retry_locked(operation):
+    """Run `operation`, retrying an OSError whose `winerror` is a Windows lock error (a scanner,
+    indexer or file watcher holding a new file briefly) until the waits total LOCK_RETRY_MS,
+    then once more; any other error raises at once."""
+    waited, delay = 0, 50
+    while True:
+        try:
+            return operation()
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) not in LOCK_WINERRORS:
+                raise
+            if waited >= LOCK_RETRY_MS:
+                exc.strerror = f'{exc.strerror} (still locked after {LOCK_RETRY_MS // 1000} s of retries)'
+                raise
+        pause = min(delay, LOCK_RETRY_MS - waited)
+        time.sleep(pause / 1000)
+        waited, delay = waited + pause, min(delay * 2, 1000)
+
+
 def _write_atomic(path, text):
     tmp = path.with_name(path.name + '.tmp')
     try:
         tmp.write_text(text, encoding='utf-8', newline='\n')
-        os.replace(tmp, path)
+        _retry_locked(lambda: os.replace(tmp, path))
     except (OSError, UnicodeError) as exc:
         try:
             tmp.unlink(missing_ok=True)
@@ -749,7 +809,8 @@ def _slice_batches(published, run_dir, rel, files, warnings):
     """Phase 1.1's batches over the published diff, each slice written once.
 
     Batch k (1-based) owns rows `first`..`last` of the file table (`_batch_groups`), and
-    its slice holds exactly those rows' `diff --git` sections in document order. The mapping
+    its slice holds exactly those rows' `diff --git` sections in document order, a section
+    whose header carries `deleted file mode` cut at its first `@@` line. The mapping
     is positional: the table and the patch come from the same diff queue in the same order,
     and _prepare has already stopped unless the table's section total equals the published
     count. Each slice is written to a `.tmp` sibling, re-counted, then moved into place; a
@@ -767,6 +828,7 @@ def _slice_batches(published, run_dir, rel, files, warnings):
         batches.append({'k': k, 'first': group[0] + 1, 'last': group[-1] + 1,
                         'slice': f'{rel}/batch-{k}.patch'})
     failed, handle, index, n = {}, None, -1, -1
+    deleted = in_hunk = False
 
     def fail(k, reason):
         failed[k] = reason
@@ -776,6 +838,7 @@ def _slice_batches(published, run_dir, rel, files, warnings):
         for line in src:
             if line.startswith(b'diff --git'):
                 n += 1
+                deleted = in_hunk = False
                 while index < len(bounds) and (index < 0 or n > bounds[index][0]):
                     # Entering the next batch: close the previous slice, open this one.
                     if handle is not None:
@@ -787,7 +850,12 @@ def _slice_batches(published, run_dir, rel, files, warnings):
                             handle = open(run_dir / f'batch-{index + 1}.patch.tmp', 'wb')
                         except OSError as exc:
                             fail(index + 1, f'open: {exc}')
-            if handle is None:
+            elif not in_hunk:
+                if line.startswith(b'@@'):
+                    in_hunk = True
+                elif line.startswith(b'deleted file mode'):
+                    deleted = True
+            if handle is None or (deleted and in_hunk):
                 continue
             try:
                 handle.write(line)
@@ -818,16 +886,16 @@ def _slice_batches(published, run_dir, rel, files, warnings):
     return batches
 
 
-def _local_table(pinned, root, raw):
-    """The local diff `<pinned>...HEAD` into `raw`, and its file table; None when empty."""
-    rows = _name_status(pinned, root)
+def _local_table(pinned, root, raw, head='HEAD'):
+    """The local diff `<pinned>...<head>` into `raw`, and its file table; None when empty."""
+    rows = _name_status(pinned, root, head)
     if not rows:
         return None
     with open(raw, 'wb') as handle:
-        produced = _git(['diff', f'{pinned}...HEAD'], root, stdout=handle)
+        produced = _git(['diff', f'{pinned}...{head}'], root, stdout=handle)
     if produced.returncode != 0:
         raise Stop('raw-candidate', _err(produced))
-    stats = _numstat(pinned, root)
+    stats = _numstat(pinned, root, head)
     table = []
     for status, paths in rows:
         added, deleted = stats.get(paths[-1], [None, None])
@@ -838,16 +906,39 @@ def _local_table(pinned, root, raw):
     return table
 
 
-def _pr_table(pr, root, raw):
-    """`gh pr diff <pr>` into `raw`, and its file table; None when the PR changes nothing."""
+def _pr_table(pr, root, raw, base, head):
+    """`gh pr diff <pr>` into `raw`, and its file table (None when the PR changes nothing), plus
+    the fallback warning or None. When gh refuses the diff as `too_large`, the table is the local
+    diff `<base>...<head>`, built without checking the head out; a fallback that cannot build it
+    stops with a reason naming the refusal."""
     with open(raw, 'wb') as handle:
-        rc, _, err = _gh(['pr', 'diff', pr, '--color', 'never'], root, stdout=handle)
-    if rc != 0:
-        raise Stop('producer', f'gh pr diff {pr} exited {rc}: {err}')
-    table = _diff_rows(raw)
-    if not table and raw.stat().st_size:
-        raise Stop('producer', f'gh pr diff {pr} printed no diff --git section')
-    return table or None
+        rc, started, err = _gh(['pr', 'diff', pr, '--color', 'never'], root, stdout=handle)
+    if rc == 0:
+        table = _diff_rows(raw)
+        if not table and raw.stat().st_size:
+            raise Stop('producer', f'gh pr diff {pr} printed no diff --git section')
+        return table or None, None
+    refusal = f'gh pr diff {pr} exited {rc}: {err}'
+    # A gh that could not start reports an OS error naming its path, which may hold `too_large`.
+    if started is None or 'too_large' not in err:
+        raise Stop('producer', refusal)
+    unbuilt = f'{refusal}; the local diff {base}...{head} could not be built'
+    commit, why = _pin_commit(head, pr, root)
+    if not commit:
+        raise Stop('head', f'{unbuilt}: the PR head is not in this checkout; {why}')
+    # Never fall back to a two-dot diff here: without the merge base it reports the base
+    # branch's own later changes as the PR's, and older git silently does that for `...`.
+    probe = _git(['merge-base', base, head], root)
+    if probe.returncode == 1:
+        raise Stop('base-resolution', f'{unbuilt}: this checkout holds no merge base of the two '
+                                      'commits')
+    if probe.returncode != 0:
+        raise Stop('base-resolution', f'{unbuilt}: git merge-base failed: {_err(probe)}')
+    try:
+        table = _local_table(base, root, raw, head)
+    except Stop as exc:
+        raise Stop(exc.step, f'{unbuilt}: {exc.reason}') from exc
+    return table, f'{refusal}; built the diff locally as {base}...{head}'
 
 
 def _discover_issue(override, body, branch):
@@ -988,6 +1079,7 @@ def _prepare(args):
         warnings.append(f'--issue {args.issue!r} is not an issue number; finding the issue from the PR body or branch')
         issue_arg = ''
     configured = '' if args.mode == 'pr' else _configured_base(args, warnings)
+    built = []
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
         for stale in (raw, published, run_dir / 'engine-setup.json', run_dir / 'pr-body.md',
@@ -1011,8 +1103,11 @@ def _prepare(args):
                     outcome = (f'fetching origin/{branch} failed: {_err(fetch)}' if fetch.returncode
                                else f'fetching origin/{branch} did not bring it')
                     raise Stop('pin-base', f'PR base commit {pinned} is not in this checkout; {outcome}')
-            table = _pr_table(args.pr, root, raw)
+            table, fallback = _pr_table(args.pr, root, raw, pinned, head_sha)
+            if fallback:
+                warnings.append(fallback)
         else:
+            fallback = None
             override = args.mode == 'head-override'
             branch = args.base_branch or (pr['baseRefName'] if override else configured)
             base = _resolve_base(args.mode, branch, args.base_sha or (pr or {}).get('baseRefOid', ''),
@@ -1041,6 +1136,8 @@ def _prepare(args):
         if on_disk != kept:
             raise Stop('published-count', f'published file {on_disk} != published stream {kept}')
         raw.unlink(missing_ok=True)
+        if fallback:
+            warnings[warnings.index(fallback)] += f'; diff.patch is {published.stat().st_size} bytes'
 
         files = [row for row in table
                  if not any(p.startswith('.prflow/logs/') for p in (row['p'], row.get('from') or ''))]
@@ -1062,11 +1159,14 @@ def _prepare(args):
             # a traceback: the enclosing handler removes both caches on a Stop.
             raise Stop('filesystem', f'could not create {work_dir}: {exc}') from exc
         batches = _slice_batches(published, run_dir, rel, files, warnings)
-        views = {}
+        views, timings = {}, {}
         for revision, commit, other in zip(VIEW_REVISIONS, (head_sha, pinned), (pinned, head_sha), strict=True):
             view = _materialize_view(root, run_dir, revision, commit, other,
                                      args.pr if revision == 'head' else '')
+            built.append(run_dir / Path(view['view_dir']).name)
             views[revision] = {'dir': view['view_dir'], 'revision': view['revision']}
+            timings[revision] = {'revision': view['revision'], **view['seconds'],
+                                 'file_count': view['file_count'], 'bytes': view['bytes']}
         dependency_sources = _dependency_sources(root, views, warnings)
         pr_out = None
         if args.mode != 'current-branch':
@@ -1107,6 +1207,7 @@ def _prepare(args):
             'warnings': warnings}
         # Inside the fail-closed block: a record that cannot be written removes the caches too.
         _write_atomic(run_dir / 'engine-setup.json', json.dumps(result) + '\n')
+        _write_timing_record(run_dir, work_dir.name, timings)
         result['record'] = str(run_dir / 'engine-setup.json')
         return result
     except (Stop, OSError) as exc:
@@ -1117,6 +1218,7 @@ def _prepare(args):
                 pass
         stop = exc if isinstance(exc, Stop) else Stop('filesystem', str(exc))
         stop.warnings = warnings
+        _remove_created(stop, built)
         if stop is exc:
             raise
         raise stop from exc
@@ -1592,35 +1694,104 @@ def _ls_tree(commit, root):
     return entries
 
 
-def _cat_file_batch(oids, root):
-    """Materialize blob bytes for `oids`, in order, via one `git cat-file --batch` call.
-    Fail-closed on a missing object or a malformed batch stream (issue #851 AC8 failed-read)."""
-    if not oids:
-        return []
-    query = ('\n'.join(oids) + '\n').encode('ascii')
-    proc = subprocess.run(
-        ['git', 'cat-file', '--batch'], cwd=root, input=query,
-        capture_output=True, check=False,
-        env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
-    if proc.returncode != 0:
-        raise Stop('view-catfile', _err(proc))
-    out, pos, blobs = proc.stdout, 0, []
-    for oid in oids:
-        nl = out.find(b'\n', pos)
-        if nl == -1:
-            raise Stop('view-catfile', f'batch stream ended before the header for {oid}')
-        header = out[pos:nl].decode('ascii', 'replace').split()
+class _CatFile:
+    """One `git cat-file --batch` process over `oids`, read one object at a time in that order
+    and in CATFILE_CHUNK pieces. The object list goes in
+    from a temporary file and stderr out to one: a pipe git fills while this process waits on
+    another would hang both. Fail-closed on a missing or ambiguous object and a malformed, short
+    or failed batch stream (issue #851 AC8 failed-read); close() kills a process still running."""
+
+    def __init__(self, oids, root, timing):
+        self._timing, self._proc, self._stdin, self._stderr = timing, None, None, None
+        try:
+            self._stdin = tempfile.TemporaryFile()
+            self._stderr = tempfile.TemporaryFile()
+            self._stdin.write(('\n'.join(oids) + '\n').encode('ascii'))
+            self._stdin.seek(0)
+            self._proc = subprocess.Popen(['git', 'cat-file', '--batch'], cwd=root, stdin=self._stdin,
+                                         stdout=subprocess.PIPE, stderr=self._stderr,
+                                         env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        except OSError as exc:
+            self.close()
+            raise Stop('view-catfile', f'could not stage the object list for or start git cat-file '
+                                       f'--batch: {exc}') from exc
+
+    def _read(self, size, line=False):
+        start = time.perf_counter()
+        try:
+            data = self._proc.stdout.readline(size) if line else self._proc.stdout.read(size)
+        except OSError as exc:
+            raise Stop('view-catfile', f'could not read the batch stream: {exc}') from exc
+        self._timing['catfile'] += time.perf_counter() - start
+        return data
+
+    def _ended(self, reason):
+        try:
+            if self._proc.wait() != 0:
+                self._stderr.seek(0)
+                reason = _err(subprocess.CompletedProcess(self._proc.args, self._proc.returncode,
+                                                          stderr=self._stderr.read()))
+        except OSError as exc:
+            reason = f'{reason} (exit {self._proc.returncode}, git stderr unread: {exc})'
+        return Stop('view-catfile', reason)
+
+    def header(self, oid):
+        """The size of the next object, read from its batch header."""
+        line = self._read(CATFILE_HEADER_LIMIT, line=True)
+        if not line.endswith(b'\n') and len(line) < CATFILE_HEADER_LIMIT:
+            raise self._ended(f'batch stream ended before the header for {oid}')
+        raw = line.rstrip(b'\n')
+        header = raw.decode('ascii', 'replace').split()
         if len(header) == 2 and header[1] in ('missing', 'ambiguous'):
             raise Stop('view-catfile', f'object {header[0]} is {header[1]}')
         if len(header) != 3 or not header[2].isdigit():
-            raise Stop('view-catfile', f'malformed batch header {out[pos:nl][:80]!r}')
-        size = int(header[2])
-        start = nl + 1
-        if start + size > len(out):
-            raise Stop('view-catfile', f'batch stream truncated reading {oid}')
-        blobs.append(out[start:start + size])
-        pos = start + size + 1  # skip the trailing newline the batch format appends
-    return blobs
+            raise Stop('view-catfile', f'malformed batch header {raw[:80]!r}')
+        return int(header[2])
+
+    def content(self, oid, size, out):
+        """Copy the `size` bytes after the header to file `out`, or drain them when `out` is
+        None, then read the newline the batch format appends; returns their first bytes, for
+        the LFS-pointer check."""
+        first, left = None, size
+        while left:
+            want = min(left, CATFILE_CHUNK)
+            chunk = self._read(want)
+            if len(chunk) < want:
+                raise self._ended(f'batch stream truncated reading {oid}')
+            if first is None:
+                first = chunk[:len(LFS_POINTER_PREFIX)]
+            if out is not None:
+                start = time.perf_counter()
+                out.write(chunk)
+                self._timing['write'] += time.perf_counter() - start
+            left -= want
+        if out is not None:
+            start = time.perf_counter()
+            out.flush()
+            self._timing['write'] += time.perf_counter() - start
+        separator = self._read(1)
+        if not separator:
+            raise self._ended(f'batch stream ended after the content of {oid}')
+        if separator != b'\n':
+            raise Stop('view-catfile', f'malformed batch stream after the content of {oid}')
+        return first or b''
+
+    def finish(self):
+        """Fail closed on bytes after the last object and on git's exit status."""
+        if self._read(1):
+            raise Stop('view-catfile', 'batch stream holds bytes after the last object')
+        if self._proc.wait() != 0:
+            raise self._ended('git cat-file --batch failed after the last object')
+
+    def close(self):
+        if self._proc is not None:
+            if self._proc.poll() is None:
+                self._proc.kill()
+            self._proc.wait()
+            self._proc.stdout.close()
+        for handle in (self._stdin, self._stderr):
+            if handle is not None:
+                handle.close()
 
 
 def _deleted_entries(diff_base, commit, root):
@@ -1657,13 +1828,105 @@ def _inventory_text(inventory):
 
 
 VIEW_REVISIONS = ('head', 'base')
+# A view build's timed steps, in the order the source-view: line and the timing record give them.
+VIEW_TIMING_STEPS = ('ls_tree', 'catfile', 'prepare', 'create', 'write', 'inventory', 'total')
 
 
-def view_dir_names(revision):
-    """A source view's folder name and its staging folder's; review-loop-io.py deletes both
-    for every VIEW_REVISIONS member."""
-    name = f'view-{revision}'
-    return name, f'{name}.tmp'
+def _json_string(path, key):
+    """`key`'s string value in the JSON object at `path`, else None: silently for an absent file,
+    with one stderr line for any other failure."""
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+        sys.stderr.write(f'build-identity: {path.name} {key} not read: {exc}\n')
+        return None
+    value = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(value, str):
+        sys.stderr.write(f'build-identity: {path.name} holds no string {key}\n')
+        return None
+    return value
+
+
+def _plugin_digest(root):
+    """`sha256:` over each covered file's root-relative `/` path and its bytes' SHA-256, in path
+    order: `.claude-plugin/plugin.json` and every file under DIGEST_FOLDERS but `lib/test/`,
+    `__pycache__` folders and `*.pyc` files. None, with one stderr line, when a covered folder or
+    file cannot be read or a subfolder the walk would enter is a link, which it cannot follow."""
+
+    def refuse(exc):
+        raise exc
+
+    paths = ['.claude-plugin/plugin.json']
+    try:
+        for folder in DIGEST_FOLDERS:
+            if not os.path.lexists(root / folder):
+                continue
+            for dirpath, dirs, files in os.walk(root / folder, onerror=refuse):  # tree-walk-ok: the plugin tree, not a repository
+                rel = Path(dirpath).relative_to(root).as_posix()
+                dirs[:] = [d for d in dirs if d != '__pycache__' and f'{rel}/{d}' != 'lib/test']
+                for name in dirs:
+                    # A Windows junction is no symlink to islink; its reparse tag names it.
+                    sub = os.path.join(dirpath, name)
+                    if (os.path.islink(sub) or getattr(os.lstat(sub), 'st_reparse_tag', 0)
+                            == REPARSE_TAG_JUNCTION):
+                        raise OSError(f'{rel}/{name} is a linked folder')
+                paths += [f'{rel}/{name}' for name in files if not name.endswith('.pyc')]
+        digest = hashlib.sha256()
+        for rel in sorted(paths):
+            with open(root / rel, 'rb') as fh:
+                content = hashlib.file_digest(fh, 'sha256').digest()
+            digest.update(rel.encode('utf-8', 'surrogateescape') + b'\0' + content)
+    except (OSError, ValueError) as exc:  # ValueError: a file name UTF-8 cannot encode
+        sys.stderr.write(f'build-identity: digest not computed: {exc}\n')
+        return None
+    return 'sha256:' + digest.hexdigest()
+
+
+def _build_identity(root=PLUGIN_ROOT):
+    return {'plugin_version': _json_string(root / '.claude-plugin' / 'plugin.json', 'version'),
+            'source_commit': _json_string(root / '.release' / 'source.json', 'source_commit'),
+            'digest': _plugin_digest(root)}
+
+
+def timing_record_name(work_dir):
+    """The timing record's file name for the setup whose `phase1_work_dir` (a path or a folder
+    name) is `work_dir`, or None without a token; review-loop-io.py finds the record by it."""
+    token = work_dir.rsplit('/', 1)[-1].removeprefix('phase1-') if isinstance(work_dir, str) else ''
+    return f'{TIMING_RECORD_PREFIX}{token}.json' if token else None
+
+
+def _write_timing_record(run_dir, work_dir, views):
+    """Write this entry's timing-and-identity record at the run folder's top level, where the
+    telemetry persist step copies it; a failed write is one stderr line, never a stop."""
+    record = {'written_at_ns': time.time_ns(), 'views': views, 'removal': None,
+              'build': _build_identity()}
+    try:
+        _write_atomic(run_dir / timing_record_name(work_dir), json.dumps(record) + '\n')
+    except Stop as stop:
+        sys.stderr.write(f'engine-timing: record not written: {stop.reason}\n')
+
+
+VIEW_TOKEN_BYTES = 4  # 8 hex characters: every path inside a view grows by the token
+_VIEW_DIR_RE = re.compile(rf'view-(?:{"|".join(VIEW_REVISIONS)})(?:\.tmp|-[0-9a-f]{{{2 * VIEW_TOKEN_BYTES}}})?')
+
+
+def is_view_dir_name(name):
+    """Whether `name` is a source view folder's: `view-<revision>-<token>` as setup creates it, or
+    an earlier version's `view-<revision>` and `view-<revision>.tmp`; review-loop-io.py removes
+    and skips exactly these."""
+    return _VIEW_DIR_RE.fullmatch(name) is not None
+
+
+def _remove_created(stop, folders):
+    """Remove each view folder in `folders`, created by this call, and name each one left in
+    `stop`'s reason with its cause."""
+    reasons = {}
+    left = [path for folder in folders for path in remove_tree(folder, reasons)]
+    if left:
+        stop.reason += '; could not remove ' + ', '.join(
+            f'{path} ({describe(reasons.get(path)) or "cause not reported"})' for path in left)
 
 
 def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
@@ -1675,34 +1938,33 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
     commit, failed read, partial write or unsafe repository path) and never executes, imports
     or sources the materialized bytes or updates the index. Callers supply an isolated scratch
     run directory; the producer does not validate its ancestors."""
-    # Resolve the commit; one PR-head fetch retry before declaring it unavailable (AC8).
-    pin = _git(['rev-parse', '--verify', f'{commit_arg}^{{commit}}'], root)
-    commit = pin.stdout.decode('ascii', 'replace').strip()
-    if pin.returncode != 0 or not HEX40_RE.match(commit):
-        if pr and pr.isdigit():
-            _git(['fetch', 'origin', f'refs/pull/{pr}/head'], root)
-            pin = _git(['rev-parse', '--verify', f'{commit_arg}^{{commit}}'], root)
-            commit = pin.stdout.decode('ascii', 'replace').strip()
-        if pin.returncode != 0 or not HEX40_RE.match(commit):
-            raise Stop('view-commit', f'commit {commit_arg!r} is unavailable: {_err(pin)}')
+    commit, why = _pin_commit(commit_arg, pr, root)
+    if not commit:
+        raise Stop('view-commit', f'commit {commit_arg!r} is unavailable: {why}')
 
-    view_name, tmp_name = view_dir_names(revision)
+    # A new folder per build, never renamed: Windows refuses to rename a folder while any
+    # process (a scanner, an indexer) holds a file inside it open.
+    view_name = f'view-{revision}-{secrets.token_hex(VIEW_TOKEN_BYTES)}'
     view_dir = run_dir / view_name
-    # Every filesystem operation below goes through the _fs_path form; a plain path past
-    # MAX_PATH fails on Windows, and a plain `exists()`/`rmtree` there is silently blind to it.
-    fs_run_dir = _fs_path(run_dir)
-    fs_view_dir = fs_run_dir / view_name
-    tmp_dir = fs_run_dir / tmp_name
+    # Every filesystem operation below goes through the _fs_path form (remove_tree extends a
+    # plain path itself); a plain path past MAX_PATH fails on Windows, and a plain `exists()`
+    # there is silently blind to it.
+    fs_view_dir = _fs_path(run_dir) / view_name
+    timing = dict.fromkeys(VIEW_TIMING_STEPS, 0.0)
+    started, catfile = time.perf_counter(), None
     try:
-        fs_run_dir.mkdir(parents=True, exist_ok=True)
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir)
-        tmp_dir.mkdir()
+        fs_view_dir.mkdir(parents=True)
+    except OSError as exc:
+        # Outside the removal below: a folder this call did not create is never deleted.
+        raise Stop('view-write', f'could not create {view_dir}: {exc}') from exc
+    try:
+        start = time.perf_counter()
         raw_entries = _ls_tree(commit, root)
         blob_oids = [oid for mode, gtype, oid, _ in raw_entries
                      if gtype == 'blob' and mode != GIT_MODE_SYMLINK]
-        blobs = _cat_file_batch(blob_oids, root)
-        blob_iter = iter(blobs)
+        timing['ls_tree'] = time.perf_counter() - start
+        if blob_oids:
+            catfile = _CatFile(blob_oids, root, timing)
         inventory_entries, total_bytes, too_long, name_ruled = [], 0, 0, 0
         # Stored names written so far and their folders; `written` maps an inventory index to its target.
         written_names, written_dirs, written, folded_files = set(), set(), {}, []
@@ -1711,29 +1973,25 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
                 inventory_entries.append({'path': path, 'stored_path': None,
                                           'kind': 'submodule', 'size': None, 'sha': oid})
                 continue
+            prepare = time.perf_counter()
             stored_rel, renamed = _stored_view_rel(path)
-            target = _view_target(path, stored_rel, tmp_dir)
+            target = _view_target(path, stored_rel, fs_view_dir)
+            timing['prepare'] += time.perf_counter() - prepare
             if mode == GIT_MODE_SYMLINK:
                 # Recorded, never written as a followable link (AC8 unsafe-path).
                 inventory_entries.append({'path': path, 'stored_path': None,
                                           'kind': 'symlink', 'size': None, 'sha': oid})
                 continue
-            try:
-                content = next(blob_iter)
-            except StopIteration:
-                # cat-file returned fewer blobs than ls-tree listed a blob oid for: an
-                # oid/entry skew. Fail closed rather than let StopIteration escape both
-                # main() handlers into a fail-open 'no JSON' (capability-absent) read.
-                raise Stop('view-catfile', 'cat-file returned fewer blobs than ls-tree '
-                                           'listed blob oids (oid/entry skew)') from None
-            unstorable = target is None
+            size = catfile.header(oid)
+            unstorable, out = target is None, None
             name_ruled += unstorable
             if not unstorable:
+                step, start = 'prepare', time.perf_counter()
                 parts = stored_rel.split('/')
                 exact_clash = (stored_rel in written_names or stored_rel in written_dirs
                                or any('/'.join(parts[:i]) in written_names for i in range(1, len(parts))))
-                # One try covers the parent mkdir and the write. A name the filesystem stores as an
-                # earlier entry's (an existing target, or EEXIST/ENOTDIR from the mkdir) or an
+                # One try covers the parent mkdir and the file's creation. A name the filesystem stores
+                # as an earlier entry's (an existing target, or EEXIST/ENOTDIR from the mkdir) or an
                 # ENAMETOOLONG records the entry unwritten and the view goes on; any other OSError
                 # still stops as view-write.
                 try:
@@ -1745,32 +2003,53 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
                                                 f'.src rename and a tracked .src blob)')
                     target.parent.mkdir(parents=True, exist_ok=True)
                     # Never compare path strings to detect a fold: macOS resolve() keeps the given
-                    # spelling. tmp_dir starts empty, so an existing target is an earlier entry's.
-                    if target.exists():
+                    # spelling. The view folder starts empty, so an existing target is an earlier entry's.
+                    exists = target.exists()
+                    timing['prepare'] += time.perf_counter() - start
+                    if exists:
                         if not target.is_dir():
                             folded_files.append(target)
                         unstorable = True
                     else:
-                        target.write_bytes(content)
+                        step, start = 'create', time.perf_counter()
+                        out = target.open('wb')
+                        timing['create'] += time.perf_counter() - start
                 except OSError as exc:
+                    timing[step] += time.perf_counter() - start
                     if exc.errno not in (errno.ENAMETOOLONG, errno.EEXIST, errno.ENOTDIR):
                         raise Stop('view-write', f'could not write {stored_rel}: {exc}') from exc
                     unstorable = True
+            try:
+                head = catfile.content(oid, size, out)
+                if out is not None:
+                    start = time.perf_counter()
+                    out.close()
+                    timing['create'] += time.perf_counter() - start
+            except OSError as exc:
+                raise Stop('view-write', f'could not write {stored_rel}: {exc}') from exc
+            finally:
+                if out is not None and not out.closed:
+                    try:
+                        out.close()  # a stop is already raised; its step and reason win
+                    except OSError:
+                        pass
             if unstorable:
                 too_long += 1
                 inventory_entries.append({'path': path, 'stored_path': None,
                                           'kind': 'path-too-long', 'size': None, 'sha': oid})
                 continue
-            kind = 'lfs-pointer' if content.startswith(LFS_POINTER_PREFIX) else 'blob'
-            total_bytes += len(content)
+            kind = 'lfs-pointer' if head.startswith(LFS_POINTER_PREFIX) else 'blob'
+            total_bytes += size
             entry = {'path': path, 'stored_path': stored_rel, 'kind': kind,
-                     'size': len(content), 'sha': oid}
+                     'size': size, 'sha': oid}
             if renamed:
                 entry['original_path'] = path
             written[len(inventory_entries)] = target
             written_names.add(stored_rel)
             written_dirs.update('/'.join(parts[:i]) for i in range(1, len(parts)))
             inventory_entries.append(entry)
+        if catfile is not None:
+            catfile.finish()
         if diff_base:
             present = {e['path'] for e in inventory_entries}
             for path in _deleted_entries(diff_base, commit, root):
@@ -1782,7 +2061,7 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
         # here, not in _write_atomic, whose other callers overwrite on purpose, and before the
         # folded-file removal below, which would otherwise delete a root name folding onto either.
         for claimed in ('inventory.json.tmp', 'inventory.json'):
-            if (tmp_dir / claimed).exists():
+            if (fs_view_dir / claimed).exists():
                 raise Stop('view-path', f'stored path {claimed!r} collides with the view manifest '
                                         f'write (a tracked root {claimed} cannot be materialized)')
         if folded_files:
@@ -1791,7 +2070,7 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
             # the loop's end so a later name of the group cannot write the file again.
             for folded in folded_files:
                 try:
-                    folded.unlink(missing_ok=True)
+                    _retry_locked(lambda folded=folded: folded.unlink(missing_ok=True))
                 except OSError as exc:
                     raise Stop('view-write', f'could not remove folded file {folded}: {exc}') from exc
             for index, target in written.items():
@@ -1807,26 +2086,33 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
         inventory = {'revision': commit, 'entries': inventory_entries,
                      'harness_renamed': harness_renamed, 'file_count': blob_count,
                      'bytes': total_bytes}
-        _write_atomic(tmp_dir / 'inventory.json', _inventory_text(inventory))
-        # Swap the complete tmp tree into place atomically: a consumer sees either no view
-        # directory or a whole one, never a half-materialized tree (AC8 partial-materialization).
-        if fs_view_dir.exists():
-            shutil.rmtree(fs_view_dir)
-        os.replace(tmp_dir, fs_view_dir)
-    except (Stop, OSError) as exc:
+        start = time.perf_counter()
         try:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        except OSError:
-            pass
-        if isinstance(exc, Stop):
+            _write_atomic(fs_view_dir / 'inventory.json', _inventory_text(inventory))
+        except Stop as stop:
+            raise Stop('view-write', stop.reason) from stop
+        timing['inventory'] = time.perf_counter() - start
+    except (Stop, OSError) as exc:
+        # No reader receives the folder before engine-setup.json names it, so a stopped build
+        # is removed rather than published half-written (AC8 partial-materialization).
+        stop = exc if isinstance(exc, Stop) else Stop('view-write', str(exc))
+        _remove_created(stop, [view_dir])
+        if stop is exc:
             raise
-        raise Stop('view-write', str(exc)) from exc
+        raise stop from exc
+    finally:
+        if catfile is not None:
+            catfile.close()
+    timing['total'] = time.perf_counter() - started
+    seconds = {f'{step}_seconds': round(timing[step], 6) for step in VIEW_TIMING_STEPS}
     rel = view_dir.relative_to(root).as_posix() if view_dir.is_relative_to(root) else view_dir.as_posix()
     sys.stderr.write(f'source-view: revision={commit} file_count={blob_count} bytes={total_bytes} '
-                     f'path_too_long={too_long} (name_rule={name_ruled})\n')
+                     f'path_too_long={too_long} (name_rule={name_ruled}) '
+                     + ' '.join(f'{key}={value:.3f}' for key, value in seconds.items()) + '\n')
     return {'status': 'ok', 'revision': commit, 'view_dir': rel,
             'inventory_path': f'{rel}/inventory.json', 'file_count': blob_count,
-            'bytes': total_bytes, 'path_too_long_count': too_long}
+            'bytes': total_bytes, 'path_too_long_count': too_long,
+            'seconds': seconds}
 
 
 def build_parser():

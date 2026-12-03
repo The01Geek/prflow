@@ -58,6 +58,8 @@ The record holds counts, flags, identifiers and settings. It does not hold your 
   The record is not the only thing stored. Each run also copies its workpad to the same branch, and a workpad contains the run's own written notes about the work: what it planned, what it changed and what it deferred. Scrubbed denied-command text can be stored there too. Anyone who can read the repository can read that branch.
 </Warning>
 
+A review pass can also store a small setup-timing record with the run's other files: how many seconds each step of copying the reviewed files, and of later removing the copies, took, the commits reviewed with their file counts and byte totals, and which PRFlow build ran (its version and a fingerprint of its files). It holds no file names or file content. Like the workpad copy, it reaches the telemetry branch only while `telemetry.enabled` is on.
+
 A run with no readable iterations writes no effectiveness record rather than an empty one. Set `efficiency_telemetry_enabled` to false to stop writing effectiveness and denied-command records; durable run files, cloud cost and run-profile records remain governed by `telemetry.enabled`. Run fingerprints belong to effectiveness records; later analysis can fall back to merge-commit configuration, which may differ from the run's settings. To stop writing every record, set `telemetry.enabled` to false.
 
 ## One-Switch Quiet Mode

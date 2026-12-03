@@ -13,8 +13,8 @@ never ends the run.
 - [ ] 1. Run Step 1's arm and write its evidence artifact
 - [ ] 2. Ask the decisions that pass the ask budget, in one round (Step 2); a *No change* choice ends the run
 - [ ] 3. Draft the issue and pass the no-options gate (Step 3)
-- [ ] 4. Check the draft against common mistakes (Step 3.5)
-- [ ] 5. Run the draft checks and each draft's first audit round (Step 3.6)
+- [ ] 4. Run the draft checks on the new draft (Step 3.5)
+- [ ] 5. Run each draft's first audit round (Step 3.6)
 - [ ] 6. Present the issue and obtain Step 4's filing election, then create it (sub-steps 1–5)
 - [ ] 7. After filing succeeds, apply 3a's assignment and implement-offer answers (Step 4, sub-step 6)
 
@@ -75,7 +75,7 @@ resolved by the user, and unresolved ones go into one Blocked section.
 
 **The no-options rule.** The body states one decided behavior per fork: no alternative, open question or deferred choice is written outside `## 🚫 Blocked`, and a premise flagged `— assumption, confirm before implementing` is a fact to confirm, not an open choice. Every acceptance criterion is one concrete, unconditional assertion, and the ask-or-leave test decides what is left out. Wording the user approved this run, or the issue prescribes verbatim as text to add to a file, changes only by a decision fork asked of the user, overriding every other rule, sweep and standard; a widened issue's body is request text, not approved wording.
 
-**Audit preparation.** Before offering or dispatching an audit, finish the Step 3.5 check and verify its edits under `references/revision-delta.md`; a tracker tick, disclosed gap or findings list does not establish this. For an unfinished part, pause the audit route and name the reason, an unreadable required instruction and a finding awaiting a user decision included; a failed `references/standards.md` load or a missing helper alone pauses nothing. When that work cannot finish before presentation, run no round, disclose the reason beside Step 4's audit summary line, and present. Review the inline body when the working-draft file never landed.
+**Audit preparation.** Before offering or dispatching an audit, pause the audit route and name the reason when a required instruction is unreadable or a finding awaits a user decision; a failed `references/standards.md` load or a missing helper alone pauses nothing. When the pause cannot clear before presentation, run no round, disclose the reason beside Step 4's audit summary line, and present.
 
 ## Consumer skill extension (load first)
 
@@ -385,15 +385,15 @@ Re-read and retry once a failed write or edit that is not a permission refusal o
 
 Each time you write a draft's title and body, to their files or, after a failed first write, to your message, also `rm -f` any leftover `.prflow/tmp/spec/<slug>/issue-record-<slug>.md`, anchored to the working directory, and Write the record bucket there (an empty file when empty), whatever `spec.investigation_record_enabled` is. Never copy the derivation artifact into it. That file is the record bucket for the rest of the run: text the routing sends to the record is written there, and a revision that changes the bucket edits it. When the write or the leftover delete fails, or an edit of the file does, after the retry above where it applies, take `references/fallback-read-only-sandbox.md`'s record section.
 
-### Step 3.5: Check the draft against common mistakes
+### Step 3.5: Run the draft checks on the new draft
 
-Check the draft against `references/standards.md`, fixing and reporting as that file directs.
+Once Step 3's no-options gate passes, load `references/step-3-6-audit.md` per *Reference routing* and run its *Draft checks* on the working-draft file Step 3 just wrote. Change the draft only as those checks call for.
 
-### Step 3.6: Run the draft checks and each draft's first audit round
+### Step 3.6: Run each draft's first audit round
 
-Load `references/step-3-6-audit.md` per *Reference routing* and follow it exactly.
+Follow `references/step-3-6-audit.md`, loaded at Step 3.5, exactly.
 
-Before the first presentation of each draft whose working-draft file landed — the first draft, or a redraft for a different approach after a re-ask — run the draft checks and *Audit preparation*, then that draft's leanness pass and first round as that file sets them. How many auditors a round uses, and which rounds run after the first, is stated once, in `references/step-3-6-audit-dispatch.md`'s *Which rounds run*. Every round audits the whole draft, never only the changed lines, and a dispatched one in fresh context.
+Before the first presentation of each draft whose working-draft file landed — the first draft, or a redraft for a different approach after a re-ask — run *Audit preparation*, then that draft's leanness pass and first round as that file sets them. How many auditors a round uses, and which rounds run after the first, is stated once, in `references/step-3-6-audit-dispatch.md`'s *Which rounds run*. Every round audits the whole draft, never only the changed lines, and a dispatched one in fresh context.
 
 ### Step 4: Review with the user, then create
 

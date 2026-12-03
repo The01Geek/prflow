@@ -3,7 +3,7 @@
 """Phase 4 reads of the stored checklist verdicts, behind ``normalize-verdicts.py``.
 
 ``normalize-verdicts.py render <run-dir> <N> --contract 2 --threshold <t> [--capped-file <path>]
-[--prior <phase1-work-dir>] [--skipped intentional|failure]``, once its arguments pass the usage
+[--prior <phase1-work-dir>] [--batch-hashes <record>] [--skipped intentional|failure]``, once its arguments pass the usage
 check, first removes the files below and the ``checklist-section-iter-<N>.md`` an earlier version
 wrote (it tries each, and one it cannot remove is ``status: error``), then reads ``checklist-iter-<N>.json`` and ``verification-iter-<N>.json``
 and writes:
@@ -21,10 +21,16 @@ evidence>`` line per capped checklist FAIL, so agent text never passes through a
 cap grade or no evidence, or naming no stored FAIL, is ignored with a warning. ``--skipped`` (Phase 1+2
 did not run) reads neither artifact above, and its ``run_details`` piece is the one
 ``Checklist not run:`` line. ``--prior`` adds the ``checklist prior-lines`` output for Phase 1's work
-dir (the record in its parent run dir) as ``prior_lines``.
+dir (the record in its parent run dir) as ``prior_lines``. ``--batch-hashes`` names the record
+``checklist finalize`` wrote; it is a usage error to omit it, without ``--skipped``, beside a
+``checklist-iter-<N>.json``. ``stale_batch_files`` lists each file it names whose raw bytes now hash
+differently or that is gone; ``batch_hash_check`` is ``ran``, ``not run`` (``--skipped``), or
+``unavailable (<cause>)`` for a record that is absent, unreadable, unparseable, not a JSON object or lists
+no usable file, or a listed file it cannot read.
 
 It prints one JSON line, exit 0: ``{"status": "ok", "pieces", "reject_ids", "carried_ids",
-"shortfall_ids", "none_verified", "prior_lines", "prior_shortfall", "warnings"}``. ``pieces`` maps
+"shortfall_ids", "none_verified", "prior_lines", "prior_shortfall", "stale_batch_files",
+"batch_hash_check", "warnings"}``. ``pieces`` maps
 each ``PIECES`` key to ``{"path", "count", "ids"}``: the piece's file, and the number and ids of the
 checklist items it lists with a headline and Evidence block. It prints
 ``{"status": "error", "reason"}`` with exit 1 for an earlier output it cannot remove, an unreadable
@@ -70,6 +76,7 @@ registration, and ``collect``, which reads only registered disputes, then keeps 
 
 Each subcommand requires ``--contract 2`` and refuses a call without it as a usage error.
 """
+import hashlib
 import json
 import os
 import posixpath
@@ -433,7 +440,37 @@ def _read_text(path):
         return None, f"{path} unreadable ({type(e).__name__})"
 
 
-def render(run_dir, n, threshold, capped_file, prior_dir, skipped=None):
+def _batch_hash_check(record_path):
+    """(stale_batch_files, batch_hash_check) for ``finalize``'s hash record: each listed file whose
+    raw bytes now hash differently (``<path> (changed)``) or that is gone (``<path> (gone)``), and
+    ``ran``, or ``unavailable (<cause>)`` when the record is unusable or a listed file unreadable."""
+    if not record_path:
+        return [], "unavailable (no --batch-hashes record)"
+    record, why = _read_json(record_path, dict)
+    files = record.get("files") if record is not None else None
+    if record is not None and not (isinstance(files, list) and files and all(
+            isinstance(f, dict) and isinstance(f.get("path"), str) and f["path"]
+            and isinstance(f.get("sha256"), str) for f in files)):
+        why = f"{os.path.basename(record_path)} lists no usable file"
+    if why:
+        return [], f"unavailable ({why})"
+    stale, unread = [], []
+    for f in files:
+        try:
+            with open(f["path"], "rb") as fh:
+                digest = hashlib.sha256(fh.read()).hexdigest()
+        except FileNotFoundError:
+            stale.append(f"{f['path']} (gone)")
+            continue
+        except (OSError, ValueError) as e:
+            unread.append(f"{f['path']} unreadable ({type(e).__name__})")
+            continue
+        if digest != f["sha256"]:
+            stale.append(f"{f['path']} (changed)")
+    return stale, f"unavailable ({', '.join(unread)})" if unread else "ran"
+
+
+def render(run_dir, n, threshold, capped_file, prior_dir, skipped=None, batch_hashes=None):
     p = _paths(run_dir, n)
     stuck = []
     for earlier in (*p["pieces"].values(), p["retired"], p["record"]):  # each is tried before a failure is reported
@@ -482,6 +519,7 @@ def render(run_dir, n, threshold, capped_file, prior_dir, skipped=None):
     cap_grades = {rid: grade for rid, (grade, _) in sorted(capped.items())}
     result = classify(verification, checklist, threshold, cap_grades)
     prior = _prior_lines(prior_dir) if prior_dir else []
+    stale, hash_check = ([], "not run") if skipped else _batch_hash_check(batch_hashes)
     record = {"capped": cap_grades}
     pieces = render_pieces(verification, checklist, capped)
     if skipped:
@@ -498,6 +536,7 @@ def render(run_dir, n, threshold, capped_file, prior_dir, skipped=None):
            "prior_lines": prior,
            "prior_shortfall": any(ln.startswith(("prior-report: unavailable", "seed shortfall:"))
                                   for ln in prior),
+           "stale_batch_files": stale, "batch_hash_check": hash_check,
            "warnings": warnings}
     return out, 0
 
@@ -691,9 +730,11 @@ def main(op, argv, path_safe, fresh_agent, redirect):
     """Run ``render``, ``assemble`` or ``reverify-add``; returns ``(output dict, exit code)``.
     ``path_safe``, ``fresh_agent`` and ``redirect`` are ``reverify_add``'s."""
     if op == "render":
-        pos, flags, err = _flags(argv, ("--contract", "--threshold", "--capped-file", "--prior", "--skipped"))
+        pos, flags, err = _flags(argv, ("--contract", "--threshold", "--capped-file", "--prior", "--skipped",
+                                        "--batch-hashes"))
         usage = (f"render <run-dir> <N> --contract {CONTRACT} --threshold {'|'.join(SEVERITIES)} "
-                 "[--capped-file <path>] [--prior <phase1-work-dir>] [--skipped intentional|failure]")
+                 "[--capped-file <path>] [--prior <phase1-work-dir>] [--batch-hashes <record>] "
+                 "[--skipped intentional|failure]")
     elif op == "assemble":
         pos, flags, err = _flags(argv, ("--contract", "--draft", "--out"))
         usage = f"assemble <run-dir> <N> --contract {CONTRACT} --draft <path> --out <path>"
@@ -712,6 +753,9 @@ def main(op, argv, path_safe, fresh_agent, redirect):
         err = f"--threshold must be one of {'|'.join(SEVERITIES)}"
     if err is None and op == "render" and flags.get("--skipped") not in (None, *_SKIPPED):
         err = "--skipped must be intentional or failure"
+    if (err is None and op == "render" and not flags.get("--skipped") and not flags.get("--batch-hashes")
+            and os.path.lexists(_paths(pos[0], int(pos[1]))["checklist"])):
+        err = f"--batch-hashes is required beside checklist-iter-{int(pos[1])}.json"
     if err is None and op == "reverify-add":
         path = flags.get("--counter-reading-file")
         reading, why = _read_text(path) if path is not None else (None, "is required")
@@ -722,7 +766,7 @@ def main(op, argv, path_safe, fresh_agent, redirect):
         return {"status": "usage", "reason": f"{err}; usage: {usage}"}, 2
     if op == "render":
         return render(pos[0], int(pos[1]), flags["--threshold"], flags.get("--capped-file"),
-                      flags.get("--prior"), flags.get("--skipped"))
+                      flags.get("--prior"), flags.get("--skipped"), flags.get("--batch-hashes"))
     if op == "assemble":
         return assemble(pos[0], int(pos[1]), flags["--draft"], flags["--out"])
     return reverify_add(path_safe, fresh_agent, redirect, pos[0], int(pos[1]), pos[2],

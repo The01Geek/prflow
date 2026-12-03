@@ -277,6 +277,20 @@ The full fix, including why a grant added by the same pull request does not appl
 
 </Accordion>
 
+<Accordion title="The run has no verification command">
+
+**Symptom:** the run stops Blocked at its final verification, or the workpad shows `refusing to finalize Status: Complete — no completion-evidence marker of any family present [missing-evidence]`.
+
+Check that `.prflow/tmp/` is git-ignored:
+
+```bash
+git check-ignore .prflow/tmp/x
+```
+
+It prints `.prflow/tmp/x` when the rule is in place; no output means it is missing, so add a `/tmp/` line to `.prflow/.gitignore`. If your repository has no verification command, name one in `.prflow/skill-extensions/implement.md`, including one that checks against a live service such as a database. See [Verify against a live service](/docs/configuration/skill-extensions#write-one). Make sure the command writes nothing into the checkout, then run again.
+
+</Accordion>
+
 <Accordion title="The run stopped midway">
 
 **Symptom:** the workpad shows a status that is not Complete, and no finished pull request exists.

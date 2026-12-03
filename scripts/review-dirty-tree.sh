@@ -89,8 +89,8 @@
 #     still requires the loop to stop. Without `--contract 3` both arms
 #     refuse (exit 2).
 #   views-remove --run-dir DIR
-#     The sibling review-loop-io.py `views-remove`: deletes DIR's view-head, view-base and their
-#     .tmp staging folders without following a link and prints {status:"ok"}, with views_left
+#     The sibling review-loop-io.py `views-remove`: deletes DIR's source view folders without
+#     following a link and prints {status:"ok"}, with views_left
 #     naming each path left when there is one (exit 0); a refused --run-dir prints a status error
 #     line and exits 2.
 #

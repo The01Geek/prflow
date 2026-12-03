@@ -78,10 +78,10 @@ printf 'checklist-skip reason=failure\n' | tee -a .prflow/tmp/review/<slug>/<run
 ### 1.6 Write the checklist artifact
 
 ```bash
-.prflow/vendor/prflow/scripts/normalize-verdicts.py checklist finalize <work-dir> <N> <B>
+.prflow/vendor/prflow/scripts/normalize-verdicts.py checklist finalize <work-dir> <N> <B> <count-1> … <count-B>
 ```
 
-`<B>` is the batch count; `<N>` is the engine iteration (`1` on a standalone run). It merges identical claims across batches, drops new items restating a carried or seeded item, caps new non-acceptance items at 100 by category priority, builds one `issue_acceptance` item per `criteria.json` criterion, appends the seeded and carried items, and writes `.prflow/tmp/review/<slug>/<run-id>/checklist-iter-<N>.json` — the array Phase 2 verifies. Hold its `cap_drops`, `issue_acceptance_count` (as `checklist_acceptance_count`) and `criteria_error` (as `checklist_criteria_error`) for Phase 4. `bad_batch` takes §1.3's retry; any other `ok: false`, or no JSON, takes §1.3's double-failure arm, logging `error` and `detail`.
+`<B>` is the batch count; `<N>` is the engine iteration (`1` on a standalone run); `<count-k>` is the item count batch k's generator reply states, or its `json` fence array's item count. It merges identical claims across batches, drops new items restating a carried or seeded item, caps new non-acceptance items at 100 by category priority, builds one `issue_acceptance` item per `criteria.json` criterion, appends the seeded and carried items, and writes `.prflow/tmp/review/<slug>/<run-id>/checklist-iter-<N>.json` — the array Phase 2 verifies. Hold its `cap_drops`, `batch_hashes`, `issue_acceptance_count` (as `checklist_acceptance_count`) and `criteria_error` (as `checklist_criteria_error`) for Phase 4. `batch_count_mismatch` names batches in `count_mismatches`: hold under §1.2 until each named batch's reply is in hand or its window ends (none in its window: a failed generator, §1.3's retry), then re-run with each named batch's replied count. A refusal naming a batch whose reply was in hand re-runs with that batch's reported `file_items`, once per batch; naming one already so re-run takes the double-failure arm below. `bad_batch` takes §1.3's retry; any other `ok: false`, or no JSON, takes §1.3's double-failure arm, logging `error` and `detail`.
 
 With `$WP` set, tick the progress row (a failure gets a `::warning::` and never stops the review):
 

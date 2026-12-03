@@ -36,8 +36,6 @@ For a consequential prompt change, a failed check of the verification chosen abo
 
    Establish a result from the runner's terminal summary line where it prints one, else from its exit status. A command that never ran (refused, denied) or is still running has no result.
 
-   Single flight. When `config-get.sh .verification_flight.enabled true` does not print `false`, record each suite run through `verification-flight.py` (`claim` with the `candidate_identity` `reception-record.py record` prints, `mark-running`, the unchanged command, `finish --result passed|failed|timed_out|cancelled`), carrying the owner token from `claim`'s output between calls. Reuse another run's result only when `status` reports `reuse_ready: true` for this checkout; anything else launches the suite.
-
    Apply the discipline's targeted mutation rule only when needed. For an in-place mutation, first save a byte-identical copy at `.prflow/tmp/in-place/<repo-relative path>` and report its original `git hash-object --no-filters` ID in the loop's output; under `progress_surface = workpad`, also write it in an immediate workpad note. Confirm the copy has that ID; if the comparison fails, delete the new copy and report `unrunnable: no byte-identical copy`, without mutating. Wait for tests using the file to finish before mutating. After the focused check, revert the exact mutation and verify the ID before another edit or deleting the copy. Restore the verified copy on mismatch; an unresolved mismatch stops at non-convergence naming the file and both IDs. Settle every copy before committing. Confirm any new test is collected and checks the intended behavior; a wording-only pin needs no automatic replacement.
 
 #### 5. Tracking pushbacks

@@ -6077,7 +6077,11 @@ def _completion_evidence_verdict(args, progress_content: str) -> None:
             "--record-completion-evidence-ci <head-sha> <tier> <run-url> "
             "--completion-ci-check <name> <conclusion> ...`, or (cloud CI mode, issue "
             "#403) `workpad.py update <issue> --record-completion-evidence-cloud-ci "
-            "<record.json>`, after the run's verification is established. No PATCH was made."
+            "<record.json>`, after the run's verification is established. If no final "
+            "verification command is configured, name one in "
+            "`.prflow/skill-extensions/implement.md`; if a verification flight ran, check "
+            "that `.prflow/tmp/` is git-ignored and that the command writes nothing into "
+            "the checkout. No PATCH was made."
         )
     if total > 1:
         raise _UpdateError(

@@ -83,7 +83,11 @@ A run audits and files a pattern only when at least one of its occurrences merge
 
 A pattern with missing evidence is withheld rather than filed on a guess, and the report names which cap withheld what, so a withheld pattern is visible rather than silently dropped.
 
-Each filed issue proposes the smallest change that could stop the problem happening again.
+Each filed issue proposes the smallest change that could stop the problem happening again. The run is instructed not to propose a change to a file your repository does not maintain itself, such as PRFlow's vendored copy under `.prflow/vendor/prflow/`, a file PRFlow's install or init overwrites without keeping your edits (for example `.prflow/config.schema.json`), or an installed file whose local edit PRFlow's install check refuses until you re-run the installer; when it is unsure, it treats the file as yours. When a failure comes from PRFlow, the run proposes a change to your own setup that avoids it, for example a configuration key or a skill extension, or drops that part of the pattern and names it, with the reason, in the run's report, filing nothing for a pattern with no part left.
+
+<Note>
+  Earlier versions filed `tooling-gap` issues about PRFlow itself. To clear them, close those open issues and dismiss the `tooling-gap` pattern as [Stop re-raising a pattern](#run-it-on-a-schedule) below describes.
+</Note>
 
 ## Where The Records Live
 
@@ -110,7 +114,7 @@ The gate is read from the default branch, so enabling it takes effect once the c
 
 **Its learning records live on the telemetry branch.** The retrospective keeps its records and reports under `.prflow/logs/learnings/` on the telemetry branch (default `prflow-telemetry`), not in your default branch, so a run opens no pull request and needs no merge. Each run copies the records into `.prflow/learnings/` (gitignored), works on that copy, and saves it back before filing issues and again at the end. A save never overwrites records someone else changed while the run was working: it refuses. When the save before filing does not land, refused or failed, the run files no issues and says why in its report; the end-of-run save's outcome is recorded in the run's outcome record, and when it lands it clears the earlier save's failure. Each run's report is saved as `.prflow/logs/learnings/reports/<run start, UTC>.md`, printed in the run's output, and appended to the job summary.
 
-**Stop re-raising a pattern.** To stop a recurring pattern permanently, run `retro-helper.sh dismiss <pattern-key>` from your repository root (the vendored copy is `.prflow/vendor/prflow/scripts/retro-helper.sh`). It adds the key to the store's `dismissed` map on the telemetry branch.
+**Stop re-raising a pattern.** To stop a recurring pattern permanently, run `retro-helper.sh dismiss <pattern-key>` from your repository root (the vendored copy is `.prflow/vendor/prflow/scripts/retro-helper.sh`; without one, use `scripts/retro-helper.sh` in your installed PRFlow plugin's directory, installing the plugin locally first when your repository has neither, as when it runs PRFlow only on GitHub Actions). It adds the key to the store's `dismissed` map on the telemetry branch.
 
 **Moving an existing repository.** `/prflow:init` and `install.sh --apply` copy learning records still tracked under `.prflow/learnings/` to the telemetry branch, then stage their removal from your default branch and add `/learnings/` to `.prflow/.gitignore` for you to commit. If the telemetry branch already holds records and a tracked file differs from them, or a tracked file has uncommitted changes, the copy stops, stages nothing and names the file, so reconcile them and re-run. Merge or close any open `prflow/learnings-*` pull request first: while one is open, the copy stops and names it, and so does a run that finds no store on the telemetry branch.
 

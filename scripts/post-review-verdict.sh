@@ -76,9 +76,11 @@
 # SKIP unknown-event.
 #
 # BODY. With PROGRESS_MARKER set the helper looks the progress comment up before it posts: the
-# last comment whose body STARTS WITH PROGRESS_MARKER. When the lookup finds it, the posted body is
+# last comment whose body STARTS WITH PROGRESS_MARKER. When the lookup finds it and it holds this
+# run's report — its text equals BODY_FILE's once both have every CR run before a LF collapsed to
+# that LF and the marker lines dropped as for a posted body file (below) — the posted body is
 # the stub `## Verdict: <VERDICT> — full report in PR comment` plus a two-line quote pointing at
-# that comment. With no PROGRESS_MARKER, a comment not found or a failed lookup, it is BODY_FILE's
+# that comment. Otherwise it is BODY_FILE's
 # bytes, less every line that starts with a run-key marker (`<!-- prflow:review-progress ` or
 # `<!-- devflow:review-progress `) and then a first line that is a verdict marker. Either body is
 # posted under this run's `<!-- prflow:review-verdict ` line, so this helper's lookup by a run-key
@@ -126,14 +128,18 @@
 #                                           / no-live-comment case); nothing was stamped
 #   PROGRESS stamped <comment-id>     —     the run-keyed progress comment was rewritten with
 #                                           the marker on the line immediately AFTER its
-#                                           `<!-- prflow:review-progress run=… -->` line and
-#                                           its first `- [ ] Run complete` line ticked (it has
-#                                           none: a stderr `NOTE:` line)
+#                                           `<!-- prflow:review-progress run=… -->` line — the
+#                                           rest of its body kept, less a marker already on
+#                                           line 2, when it holds the report, else replaced
+#                                           by the posted report — and its first
+#                                           `- [ ] Run complete` line ticked (it has none: a
+#                                           stderr `NOTE:` line)
 #   PROGRESS not-found                —     no comment on this pull request starts with the
 #                                           supplied run-keyed marker; BODY_FILE was the body sent
 #   PROGRESS failed <one-line error>  —     the lookup or the rewrite failed: the API refused
-#                                           it, jq could not read the comments page or build
-#                                           the rewrite, or the comment id did not split from
+#                                           it, jq could not read the comments page or the
+#                                           body file or build the rewrite, or the comment id
+#                                           did not split from
 #                                           its body (after a failed lookup BODY_FILE was the
 #                                           body sent)
 #   DISMISS <rc>                      —     dismiss-stale-rejections.sh's exit code (127: the
@@ -366,29 +372,49 @@ fi
 # never composes it, which is the whole point of issue #1030.
 MARKER="<!-- prflow:review-verdict head=$HEAD_SHA verdict=$MARKER_VERDICT -->"
 
+# The posted report text of $body: split("\n")/join("\n") round-trips it exactly, including a
+# missing final newline. On native Windows, jq.exe reads --rawfile in text mode, so CRLF line
+# ends are posted as LF; nothing downstream relies on CR bytes (the run-key and verdict-marker
+# drops use startswith; check-verdict-post-reached.sh reads the receipt).
+# Every line starting with a run-key marker, in either spelling, is dropped first (see BODY).
+# A caller-authored verdict marker then on LINE 1 is dropped rather than double-stamped — only
+# line 1, so a marker literal quoted deeper in the report (a finding citing this contract)
+# is preserved as prose and the producer's own line stays line 1.
+PRV_JQ_LINES='($body | split("\n")
+  | map(select((startswith("<!-- prflow:review-progress ") or startswith("<!-- devflow:review-progress ")) | not))
+  | (if ((.[0] // "") | startswith("<!-- prflow:review-verdict ")) then .[1:] else . end)
+  | join("\n"))'
+
 # Look up the run-keyed progress comment, before the post because the result picks the posted
-# body. Sets _PRV_PC_STATE to not-requested, found, not-found or failed; on found, _PRV_PC_ID and
-# _PRV_PC_BODY (the body as a JSON string); on failed, _PRV_PC_ERR (one line).
+# body. Sets _PRV_PC_STATE to not-requested, found, not-found or failed; on found, _PRV_PC_ID,
+# _PRV_PC_HOLDS (true when the comment holds BODY_FILE's report, see BODY) and _PRV_PC_BODY (the
+# body as a JSON string); on failed, _PRV_PC_ERR (one line).
 _PRV_PC_STATE=not-requested
 _PRV_PC_ID=""
+_PRV_PC_HOLDS=""
 _PRV_PC_BODY=""
 _PRV_PC_ERR=""
 _prv_find_progress() {
   [ -n "$PROGRESS_MARKER" ] || return 0
-  local raw target
+  local raw target rest
   _PRV_PC_STATE=failed
   # One paginated read of the pull request's issue comments, then a SEPARATE jq pass over the
   # captured payload — never one `gh … 2>&1 | jq` pipeline, whose merged stderr would reach jq
   # as unparseable input and misattribute an API failure to a parse failure. Select the LAST
-  # comment whose body starts with the supplied run-keyed marker and emit "<id>\t<body-json>": the
-  # id and the body travel together, and the stamp below rewrites this body without a second read.
+  # comment whose body starts with the supplied run-keyed marker and emit
+  # "<id>\t<holds>\t<body-json>": the stamp below rewrites this body without a second read.
   if ! raw="$("$DEVFLOW_GH" api --paginate "repos/{owner}/{repo}/issues/$PR_NUMBER/comments?per_page=100" 2>&1)"; then
     _PRV_PC_ERR="$(_prv_oneline "$raw")"
     return 0
   fi
-  if ! target="$(printf '%s' "$raw" | "$DEVFLOW_JQ" -rs --arg m "$PROGRESS_MARKER" \
-                     'add | map(select(((.body // "") | type == "string") and ((.body // "") | startswith($m)))) | last
-                      | if . == null then "" else ((.id | tostring) + "\t" + (.body | @json)) end' 2>&1)"; then
+  # The comparison collapses a CR run before LF as `workpad.py patch` does (_canonicalize_body),
+  # then filters both sides as the post does; dropping either can make a comment that holds the
+  # report read as not holding it.
+  if ! target="$(printf '%s' "$raw" | "$DEVFLOW_JQ" -rs --arg m "$PROGRESS_MARKER" --rawfile f "$BODY_FILE" \
+                     'def norm: gsub("\r+\n"; "\n") as $body | '"$PRV_JQ_LINES"';
+                      add | map(select(((.body // "") | type == "string") and ((.body // "") | startswith($m)))) | last
+                      | if . == null then ""
+                        else ((.id | tostring) + "\t" + ((.body | norm) == ($f | norm) | tostring) + "\t" + (.body | @json)) end' 2>&1)"; then
     _PRV_PC_ERR="$(_prv_oneline "$target")"
     return 0
   fi
@@ -399,7 +425,9 @@ _prv_find_progress() {
     return 0
   fi
   _PRV_PC_ID="${target%%$'\t'*}"
-  _PRV_PC_BODY="${target#*$'\t'}"
+  rest="${target#*$'\t'}"
+  _PRV_PC_HOLDS="${rest%%$'\t'*}"
+  _PRV_PC_BODY="${rest#*$'\t'}"
   if [ -z "$_PRV_PC_ID" ] || [ "$_PRV_PC_ID" = "$target" ]; then
     _PRV_PC_ERR="could not split the comment id from its body"
     return 0
@@ -408,29 +436,17 @@ _prv_find_progress() {
 }
 _prv_find_progress
 
-# A found progress comment holds the full report, so the posted body is a verdict-only stub built
-# from VERDICT verbatim (scripts/build-experiment-records.py strips its
-# ` — full report in PR comment` suffix); otherwise it is the body file.
-if [ "$_PRV_PC_STATE" = found ]; then
+# A found progress comment that holds the report gets a verdict-only stub built from VERDICT
+# verbatim (scripts/build-experiment-records.py strips its ` — full report in PR comment` suffix);
+# every other lookup result posts the body file.
+if [ "$_PRV_PC_STATE" = found ] && [ "$_PRV_PC_HOLDS" = true ]; then
   PRV_BODY_ARG=(--arg body "## Verdict: $VERDICT — full report in PR comment"$'\n\n'"> The complete review report (checklist results, findings, details) is in the"$'\n'"> PRFlow Review progress comment on this PR."$'\n')
 else
   PRV_BODY_ARG=(--rawfile body "$BODY_FILE")
 fi
 
-# Compose the JSON request body inside jq so backticks, `$(`, literal quotes and newlines
-# reach the API unescaped: split("\n")/join("\n") round-trips the body exactly, including a
-# missing final newline, and the marker prepend loses nothing. On native Windows, jq.exe reads
-# --rawfile in text mode, so CRLF line ends are posted as LF; nothing downstream relies on CR
-# bytes (the run-key and verdict-marker drops use startswith; check-verdict-post-reached.sh
-# reads the receipt).
-# Every line starting with a run-key marker, in either spelling, is dropped first (see BODY).
-# A caller-authored verdict marker then on LINE 1 is dropped rather than double-stamped — only
-# line 1, so a marker literal quoted deeper in the report (a finding citing this contract)
-# is preserved as prose and the producer's own line stays line 1.
-PRV_JQ_LINES='($body | split("\n")
-  | map(select((startswith("<!-- prflow:review-progress ") or startswith("<!-- devflow:review-progress ")) | not))
-  | (if ((.[0] // "") | startswith("<!-- prflow:review-verdict ")) then .[1:] else . end)
-  | join("\n"))'
+# Compose the JSON request body inside jq (PRV_JQ_LINES, defined above the lookup) so
+# backticks, `$(`, literal quotes and newlines reach the API unescaped.
 PRV_JQ_BODY='{event:$event, body: ($marker + "\n" + '"$PRV_JQ_LINES"')}'
 
 # Issue exactly one review POST. Capture the WHOLE pipeline stderr (never /dev/null) so a
@@ -463,18 +479,22 @@ _prv_stamp_progress() {
       return 0 ;;
   esac
   local cid="$_PRV_PC_ID" bjson="$_PRV_PC_BODY"
-  # Rewrite: keep line 1 (the run key), put the marker on line 2, drop a marker line already
-  # sitting at line 2 so a re-post does not accumulate two of them, and preserve every other
-  # line verbatim.
+  [ "$_PRV_PC_HOLDS" = true ] \
+    || _prv_note "progress comment $cid does not hold this run's report"
+  # Rewrite: keep line 1 (the run key), put the marker on line 2, then either (holding the
+  # report) every other line verbatim, less a marker line already sitting at line 2 so a re-post
+  # does not accumulate two of them, or (not holding it) the report lines the post just sent.
   # Related: `scripts/workpad.py`'s `_merge_leading_markers` re-inserts these same two leading
   # marker lines after a full-body rewrite. It agrees with this stamp only on the POSITIONS —
   # run key line 1, verdict line 2; its matching and precedence rules differ, so a change to
   # either position must be made in both.
   # One jq pass prints whether it ticked a row (output line 1), then the request body (line 2):
   # the NOTE below is printed unless that answer is `true`.
-  if ! out="$("$DEVFLOW_JQ" -nc --arg marker "$MARKER" --argjson b "$bjson" \
+  if ! out="$("$DEVFLOW_JQ" -nc --arg marker "$MARKER" --argjson b "$bjson" --argjson holds "$_PRV_PC_HOLDS" \
+                "${PRV_BODY_ARG[@]}" \
                 '$b | split("\n")
-                 | (if (length == 0) then [$marker]
+                 | (if ($holds != true) then (.[0:1] + [$marker] + ('"$PRV_JQ_LINES"' | split("\n")))
+                    elif (length == 0) then [$marker]
                     else (.[0:1] + [$marker] + (.[1:] | if ((.[0] // "") | startswith("<!-- prflow:review-verdict ")) then .[1:] else . end))
                     end)
                  | (first(range(length) as $j | select(.[$j] | startswith("- [ ] Run complete")) | $j) // null) as $i
