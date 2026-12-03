@@ -1,6 +1,6 @@
 <!-- prflow:spec-ref step=3.6 file=skills/spec/references/step-3-6-audit.md start -->
 
-### Step 3.6: Run the draft checks and each draft's first audit round
+### Step 3.6: Run each draft's first audit round
 
 A round's procedure is in `references/step-3-6-audit-dispatch.md`; its user-decision list is read earlier wherever a pointer asks for it. This file runs the draft checks.
 
@@ -50,8 +50,7 @@ all of them, then apply their returns once, as one revision event under
    the root's Step 2 is asked now, before any edit for it.
 2. Then fix only what *After the round*'s *Minimal fixes* names.
 
-Say in one chat line how many audit fixes were applied; when they changed the draft, apply the
-Step 3.5 check to it once, then run the draft checks. Which round runs next is
+Say in one chat line how many audit fixes were applied. Which round runs next is
 `references/step-3-6-audit-dispatch.md`'s *Which rounds run*.
 
 Every draft change — a fix a check calls for, a deletion or correction above, an audit round's fix (`references/step-3-6-audit-dispatch.md`), or a change the user asks for — follows `references/revision-delta.md`'s revision rule, then is re-gated by the Step 3 no-options gate and **Revision-delta verification** before the checks run.

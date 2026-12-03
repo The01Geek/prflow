@@ -1927,7 +1927,7 @@ def main(argv=None):
         print(f"       normalize-verdicts.py prepare --contract {CONTRACT} --checklist <run-dir>/checklist-iter-<N>.json")
         print("       normalize-verdicts.py wait --verdicts-dir <dir> --expect <name>... --deadline <seconds> [--idle <seconds>]")
         print(f"       normalize-verdicts.py collect --contract {CONTRACT} --checklist <run-dir>/checklist-iter-<N>.json")
-        print(f"       normalize-verdicts.py render <run-dir> <N> --contract {CONTRACT} --threshold <t> [--capped-file <path>] [--prior <work-dir>] [--skipped intentional|failure]")
+        print(f"       normalize-verdicts.py render <run-dir> <N> --contract {CONTRACT} --threshold <t> [--capped-file <path>] [--prior <work-dir>] [--batch-hashes <record>] [--skipped intentional|failure]")
         print(f"       normalize-verdicts.py assemble <run-dir> <N> --contract {CONTRACT} --draft <path> --out <path>")
         print(f"       normalize-verdicts.py reverify-add <run-dir> <N> <item-id> --contract {CONTRACT} --threshold <t> --counter-reading-file <path>")
         return 0

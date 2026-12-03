@@ -11,6 +11,35 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## December 3, 2026
+
+- **review-and-fix's iteration-record installer refuses a shadow checklist FAIL row that is not a JSON object, such as a bare id.** The loop can then record the full FAIL row, where the run used to end Blocked. (#4116)
+- **Cloud runs longer than an hour can save their end-of-run telemetry again.** (#4117)
+- **`/prflow:implement` adopts an issue's existing pull request again with gh 2.105.0 or later.** The workpad's pull request link now holds only the pull request's address, never gh's hint or warning text. (#4122)
+- **Reviews on Windows stop at setup far less often over a virus scanner, the Search indexer or an IDE file watcher opening a new file in a temporary source copy.** A leftover temporary copy under `.prflow/tmp/review/` may now be named `view-head-<token>` or `view-base-<token>`, and you can delete it by hand. (#4124)
+
+## December 1, 2026
+
+- **`/prflow:implement`'s final verification step names the suite exit status it must record.** A run no longer needs a second whole-suite run to read that status. (#3460)
+- **`/prflow:implement` can finish on a checkout that does not ignore its scratch directory.** The run can now add a self-ignoring `.prflow/tmp/.gitignore` to your checkout. (#4012)
+- **`/prflow:spec` can now make a new input reader's realistic test fixture an acceptance criterion.** Before, the issue only named the fixture in its testing strategy, so `/prflow:implement` could finish without the test. (#4087)
+- **`/prflow:review <number>` can review pull requests whose diff GitHub refuses as too large.** The review can build that diff from the pull request's base and head commits in your checkout. (#3685)
+- **Implement's missing-evidence refusal names where to configure a verification command.** The docs now explain how a repository checked only against a live service, such as a SQL database, names that check in its implement extension. (#4007)
+- **Branch setup no longer rewrites the pull request description on a resumed implement run.** A stale stopped-run note can stay on the pull request longer. (#2814)
+- **Review-and-fix fix iterations no longer record verification flights.** (#3440)
+- **`/prflow:spec` no longer checks its own draft against its list of common drafting mistakes, and Step 3.5 now runs the draft checks.** A spec skill extension that names Step 3.5 now applies to the draft checks; one that names Step 3.6's draft checks should name the draft checks instead. (#3993)
+- **`/prflow:implement` reads the issue and its acceptance criteria with a file read, not a shell command, at the start of implementation.** (#2939)
+- **The release-notes pass can add an entry without reading your whole release-notes page.** It leaves older entries in place, archives nothing, can miss a duplicate note further down the page, and reports a page it cannot read or write. (#4104)
+- **Reviews catch more checklists built from a generator's unfinished draft.** (#3038)
+- **A posted review verdict no longer points to a progress comment that lacks the report.** The review can now carry the full report itself. (#3999)
+- **When `/prflow:implement` rewords AI instructions to fix a failing example, it checks each later rewording against the issue's acceptance criteria before retesting it on that example.** The writing standard PRFlow's commands follow drops two sentences tuned to a single example. (#3117)
+- **Copying your repository's files for review no longer needs memory that grows with their sizes.** Review setup can now record how long each step of that copy took and which PRFlow build ran it. (#4023)
+
+## November 30, 2026
+
+- **The weekly retrospective no longer files issues about improving PRFlow itself.** It can propose a change to your own setup that avoids a PRFlow-caused failure instead. (#4077)
+- **Clear the old `tooling-gap` issues yourself.** Close your open `tooling-gap` retrospective issues, then run `retro-helper.sh dismiss tooling-gap` from your repository root: use `.prflow/vendor/prflow/scripts/retro-helper.sh`, or, with no vendored copy, the `scripts/retro-helper.sh` inside your installed PRFlow plugin's directory (in Claude Code, under `~/.claude/plugins/cache/`). With neither copy, as in a repository that runs PRFlow only on GitHub Actions, install the plugin locally first.
+
 ## November 27, 2026
 
 - **`/prflow:spec` no longer compares draft sections or names the changed sections before offering another audit round.** Each audit round also stops saving a copy of the draft it audited. (#4035)

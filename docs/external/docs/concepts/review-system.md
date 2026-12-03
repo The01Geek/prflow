@@ -61,7 +61,7 @@ Every review reports one of five verdicts.
 | --- | --- |
 | `APPROVE` | No findings and no failed or inconclusive checklist item. |
 | `APPROVE with notes` | Findings or failed checklist items exist, but none of them blocks: for example, each is below the configured severity threshold or is an exempt finding (one about pre-existing behavior the change does not touch, or one a decided acceptance criterion decides), or some checklist items are inconclusive at any severity. |
-| `APPROVE WITH CAVEAT` | Approved, but part of the review could not be completed: the checklist could not be generated, the checklist holds at least one item and every item is inconclusive, an item is inconclusive because verification itself failed, such as a verifier that timed out, or the pull request's previous review could not be established or turned into checklist items. It takes precedence over `APPROVE with notes` and is never a clean approval. |
+| `APPROVE WITH CAVEAT` | Approved, but part of the review could not be completed: the checklist could not be generated, the checklist holds at least one item and every item is inconclusive, an item is inconclusive because verification itself failed, such as a verifier that timed out, the files the checklist was built from could not be re-checked for later changes, or the pull request's previous review could not be established or turned into checklist items. It takes precedence over `APPROVE with notes` and is never a clean approval. |
 | `APPROVE WITH ADVISORY NOTES` | The fix loop approved and parked findings it deliberately did not fix, for a person to read. |
 | `REJECT` | Something blocking was found. |
 

@@ -70,16 +70,16 @@ anything other than `status: ok` goes there as the item, the dispute in one sent
 to `.prflow/tmp/review/<slug>/<run-id>/capped-iter-<N>.txt`, then run:
 
 ```bash
-.prflow/vendor/prflow/scripts/normalize-verdicts.py render .prflow/tmp/review/<slug>/<run-id> <N> --contract 2 --threshold <threshold> --capped-file .prflow/tmp/review/<slug>/<run-id>/capped-iter-<N>.txt --prior <work-dir>
+.prflow/vendor/prflow/scripts/normalize-verdicts.py render .prflow/tmp/review/<slug>/<run-id> <N> --contract 2 --threshold <threshold> --capped-file .prflow/tmp/review/<slug>/<run-id>/capped-iter-<N>.txt --prior <work-dir> --batch-hashes <batch_hashes>
 ```
 
-Omit `--capped-file` when nothing is capped; pass `--prior` with Phase 1's `<work-dir>` only on a
+`<batch_hashes>` is the path Phase 1.6 held. Omit `--capped-file` when nothing is capped; pass `--prior` with Phase 1's `<work-dir>` only on a
 PR-mode run that is not the Step 2.6 shadow; pass `--skipped intentional|failure` in place of the
 artifacts when Phase 1+2 did not run. On `status: ok` each entry of its `pieces` names a file `path`
 and the `count` and `ids` of the items it shows with an Evidence block; write the report as a draft
 whose token lines stand for the pieces (*Draft and assemble* below), copy `warnings` into
-`Run details`, and hold `reject_ids`, `carried_ids`, `shortfall_ids`, `none_verified`, `prior_lines`
-and `prior_shortfall` for 4.2. On any other output Write the report by hand to
+`Run details`, and hold `reject_ids`, `carried_ids`, `shortfall_ids`, `none_verified`, `prior_lines`,
+`prior_shortfall`, `stale_batch_files` and `batch_hash_check` for 4.2. On any other output Write the report by hand to
 `.prflow/tmp/review/<slug>/<run-id>/verdict-body.md` and paste no piece file (one on disk may be an
 earlier render's): a one-line note opening `## Code Review Findings` quotes what it printed; read
 `reject_ids` from `verification-iter-<N>.json` and `checklist-iter-<N>.json`: each stored FAIL at or
@@ -112,7 +112,7 @@ cannot read, or a compliance file of neither shape or one item 4 keeps out, stay
 `assemble refused: <the last reason, else what it printed>; left out: <each file kept out, else none>`.
 
 Compose the report in this order; a section a prompt or reviewer extension asks for goes after
-`## Issue Compliance`. Keep every heading, the `Coverage shortfall:` line and every verdict-driving
+`## Issue Compliance`. Keep every heading, `Coverage shortfall:` line and verdict-driving
 item at column 0 outside any `<details>` block; open each `<details>` block with a blank line after
 `<summary>` and before `</details>`, and inside one keep lines starting `</details>` indented and
 every code fence closed.
@@ -120,7 +120,7 @@ every code fence closed.
 1. `## Verdict: {APPROVE | APPROVE with notes | APPROVE WITH CAVEAT | APPROVE WITH ADVISORY NOTES | REJECT} ({what drives it})`,
 then one sentence on whether the PR is ready to merge and why, then
 `Rule applied: {the first 4.2 carve-out or rule that matched, e.g. "rule 1 — a checklist FAIL at or above the threshold → REJECT"; add 4a or 5 when either applied}`,
-then the rule-2a `Coverage shortfall:` line on that REJECT, then — only when the review prompt
+then each rule-2a `Coverage shortfall:` line, then — only when the review prompt
 extension or a reviewer extension failed to load, was refused or is unestablished — one line
 naming which and how.
 2. `## Code Review Findings`. First any note directed here (such as Phase 3's
@@ -291,7 +291,9 @@ carve-out.
 missing or non-integer operand included → REJECT, with the line
 `Coverage shortfall: {the error, else "<checklist_acceptance_count> acceptance items for <acceptance_criteria_count> decided criteria"} (→ REJECT, manual verification needed)`.
 It blocks at every threshold and is not a finding: only a later run whose checklist itemizes every
-criterion clears it.
+criterion clears it. A non-empty `stale_batch_files` also matches 2a and adds, whichever rule
+matched first, the line
+`Coverage shortfall: batch files changed after finalize: <each entry> (→ REJECT, manual verification needed)`.
 - **3.** A Phase-3 finding at or above the threshold → REJECT, unless exempt. When the threshold
 is `important` or `suggestion`, such a finding is exempt when it is genuinely pre-existing behavior
 the diff does not touch, or when it is *criterion-exempt*. A criterion-exempt finding — never a
@@ -309,7 +311,8 @@ an INCONCLUSIVE item → APPROVE with notes.
 - **4a (cap).** The verdict is at most APPROVE WITH CAVEAT, one caveat per trigger:
 `checklist_skipped` is `"failure"` ("verification checklist not generated"); `render` printed no
 `status: ok` ("checklist not rendered"); `none_verified` ("no checklist item was verified");
-`shortfall_ids` is non-empty ("{count} verification shortfall(s)"); `prior_shortfall`, or no
+`shortfall_ids` is non-empty ("{count} verification shortfall(s)"); `batch_hash_check` opens
+`unavailable` ("batch files not re-checked (<cause>)"); `prior_shortfall`, or no
 `prior_lines` on a run that owed `--prior` ("prior report not fully re-verified"). An intentional
 skip (`checklist_skipped` `"intentional"`) adds no checklist caveat.
 - **5 (note).** Two or more Phase-3 agents failed to return results → add "partial review

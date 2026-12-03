@@ -2,7 +2,7 @@
 
 ### Step 4: Review with the user, then create
 
-Sub-steps: 1 present the draft · 2 refresh prerequisites, verification list, re-check a revised draft · 3 render the audit summary line and disclosures · 3a the
+Sub-steps: 1 present the draft · 2 refresh prerequisites, verification list · 3 render the audit summary line and disclosures · 3a the
 combined decision question · 4 iterate on feedback · 5 file the new or widened issue — `references/step-4-create.md`
 (send and read-back, 5a label, 5b dependencies, 5c investigation record) · 5d scratch cleanup · 6 apply 3a's
 assignment and implement-offer answers (`references/step-4-create.md`).
@@ -71,17 +71,12 @@ story are not approval of that draft. Without confirmation, pause at todo 6.
    <d> dropped`, `<n>` counting the plan's ids, `<g>` the `findings` entries, `<m>` the FAILs and entries fixed and `<d>` its `dropped:` line, adding `<u> unverified` for planned ids no reply gives a verdict;
    `verification list skipped by the user` on a skip; or `verification list not run — <reason>` when the working-draft file never landed or no subagent tool is exposed, the audit file's load or the claims
    file's delete fails, the generator fails twice or the inputs file cannot be written.
-
-   **Post-revision check.** Then, before each presentation of a draft revised since its last Step 3.5 check by an
-   audit fix, a change the user asks for, a Prerequisite refresh revision or a draft-check fix no later round audited, apply that check once to it, before
-   sub-step 3's digest.
 3. **Present and obtain the filing election (3–3a).** Each presentation rides inside 3a's question
    call. 3a sets the filing question's text. The preview content is the draft-path
    note, the audit summary line with its disclosures, the gate's withheld reason, the carried note,
    the quoted unfixed findings, each standing draft-check report's rows,
-   the record note, each decision the run made after the user delegated it (one line each), each run's
-   choice (one line each, labelled as the run's choice), then each Step 3.5 check report not yet shown
-   in a presentation; count a preview on a call that drew no reply as not shown. A run's choice is
+   the record note, each decision the run made after the user delegated it (one line each), then each run's
+   choice (one line each, labelled as the run's choice). A run's choice is
    a decision the draft states, made in Step 2 (each one its decisions record lists), while drafting
    or while revising, that the ask-or-leave test does not leave to the implementer, the request does
    not state and no user decision chose; a delegated decision keeps its own line and is not listed again. A `Blocked by #N` line

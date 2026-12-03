@@ -85,7 +85,7 @@ git push
 
 Read each command's exit status from the tool result. A failed status read or a non-zero `git add` or `git commit` is not a docs-pass success: `workpad.py update $ISSUE_NUMBER --status Blocked --reflection-kind dropped-failed --reflection "Docs pass: <command> failed (<its exit code, or refused>) — the pass stopped before the review"`, then take the docs-pass stop. A non-zero `git push` is no stop and changes no status: `workpad.py update $ISSUE_NUMBER --reflection-kind dropped-failed --reflection "Docs pass: git push failed (<its exit code, or refused>) — the docs commit stays local until a later push lands it"`, add that cause to your handoff's `warnings`, and continue.
 
-The docs pass succeeded when the docs child ran — it produced changes (committed above) or returned cleanly with none needed. If it failed, returned no useful output, or could not run, add a `--reflection-kind dropped-failed --reflection "…"` bullet to the workpad, add the same cause to your handoff's `warnings`, and never apply the post-docs labels.
+The docs pass succeeded when the docs child ran — it produced changes (committed above) or returned cleanly with none needed. If it failed, reported a failed read or write of the release-notes page, returned no useful output, or could not run, add a `--reflection-kind dropped-failed --reflection "…"` bullet to the workpad, add the same cause to your handoff's `warnings`, and never apply the post-docs labels.
 
 Apply the deferred post-docs labels only when the docs pass succeeded under the success rule above. The REST label path needs the PR number explicitly, so resolve it first from the current branch:
 

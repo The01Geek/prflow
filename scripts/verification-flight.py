@@ -22,11 +22,16 @@ Subcommands:
   mark-running  Owner-only CAS: claimed -> running, recording logical owner evidence
                 immediately before the caller launches its authorized command.
   finish        Owner-only CAS: running -> passed/failed/timed_out/cancelled with
-                terminal evidence (suite summary, skip details, exit status). A
-                `passed` result requires a JSON integer 0 `exit_status` in that
-                evidence; a missing, wrong-typed, or nonzero one is refused
-                NON-terminally, leaving the flight running and re-finishable so the
-                truthful `failed` can still be recorded (issue #1053).
+                terminal evidence (suite summary, skip details, exit status). On
+                `passed` or `failed`, an omitted summary, or one whose JSON is `{}`
+                or not an object, ends the flight `incomplete`; no later `finish`
+                records a result for it. A `passed` result also requires a JSON
+                integer 0 `exit_status` in a non-empty summary object; a missing,
+                wrong-typed, or nonzero one is refused NON-terminally, leaving the
+                flight running and re-finishable so the truthful `failed` can still
+                be recorded (issue #1053). A summary file that cannot be read or
+                parsed as JSON leaves the flight running on any result, and a
+                failed ledger write records nothing.
   status        Read a flight (token redacted); report whether it satisfies
                 verification. Applies lease-expiry (-> incomplete) and checkout
                 drift (-> stale) read-transitions. Any unreadable/malformed shape is
@@ -70,6 +75,9 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from self_ignoring_dir import ensure_self_ignoring_dir
 
 SCHEMA_VERSION = 1
 # A non-hermetic flight (issue #2080) MUST store under a DISTINCT schema so a
@@ -576,51 +584,6 @@ def _read_flight(path: Path) -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 # Telemetry (best-effort, local, hermetic)
 # ─────────────────────────────────────────────────────────────────────────────
-def _ensure_telemetry_dir(base: Path) -> bool:
-    """Ensure `base` carries a self-ignoring `.gitignore` before the first
-    telemetry file lands in it.
-
-    The guard file's `*` pattern makes git ignore the directory's contents — the
-    guard included — so a consumer repo whose PRFlow ignore rules cover .prflow/tmp/
-    but not the logs dir does not surface telemetry as untracked and dirty the tree
-    the coordinator just certified (#2097). Returns False — telemetry write skipped —
-    when the guard cannot be established; a leftover zero-byte guard would ignore
-    nothing, so it is removed rather than left to dirty the tree. Best-effort:
-    coordination never depends on telemetry. The caller applies this to the telemetry
-    directories, not the ledger state dir.
-    """
-    try:
-        base.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return False
-    guard = base / ".gitignore"
-    try:
-        # O_EXCL so an existing guard's bytes are left unchanged (idempotent).
-        fd = os.open(guard, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        return True
-    except OSError:
-        return False
-    try:
-        os.write(fd, b"*\n")
-    except OSError:
-        os.close(fd)
-        try:
-            guard.unlink()
-        except OSError as unlink_exc:
-            # The zero-byte guard could not be removed: it ignores nothing and now
-            # dirties the tree, so name it rather than leaving the state invisible.
-            print(
-                f"devflow verification-flight: left a zero-byte {guard} after a "
-                f"failed guard write (unlink also failed: "
-                f"{type(unlink_exc).__name__}: {unlink_exc})",
-                file=sys.stderr,
-            )
-        return False
-    os.close(fd)
-    return True
-
-
 def _emit_telemetry(logs_dir: str | None, event: str, payload: dict) -> bool:
     """Append a per-event JSON record under .prflow/logs/verification-flight/.
 
@@ -637,9 +600,9 @@ def _emit_telemetry(logs_dir: str | None, event: str, payload: dict) -> bool:
     """
     try:
         base = Path(logs_dir) if logs_dir else Path.cwd() / LOGS_DIRNAME
-        if not _ensure_telemetry_dir(base):
-            # Guard could not be established: skip the write and return the same
-            # False a failed telemetry write already returns (#2097).
+        # The guard keeps telemetry out of the checkout fingerprint the coordinator
+        # just certified (#2097); without it, skip the write rather than dirty the tree.
+        if not ensure_self_ignoring_dir(base):
             return False
         rec = {"event": event, "recorded_at": _iso(_now()), **payload}
         name = f"{event}-{secrets.token_hex(8)}.json"
@@ -1037,7 +1000,7 @@ def cmd_claim(args) -> int:
     ci_mismatch = declared_ci is not None and declared_ci != stored_ci
     # Attach never supplies a current checkout, so it cannot verify the tree —
     # checkout_verified is always False here; a consume must re-anchor via
-    # status/wait with --current-checkout-file (see skills/review-and-fix/references/fixing.md).
+    # status/wait with --current-checkout-file.
     if ci_mismatch:
         _print_public(
             flight, role="attacher", checkout_verified=False,
@@ -1415,7 +1378,7 @@ def _claim_epilog() -> str:
         "    SHA-256, produced by scripts/checkout-fingerprint.py; checkout_id is that\n"
         "    producer's opaque git-dir path (any non-empty string).\n"
         "  candidate_identity is an OPTIONAL top-level field the validator accepts as\n"
-        "    absent, but a PRFlow implement run and a fix-loop run must set it to the value\n"
+        "    absent, but a PRFlow implement run must set it to the value\n"
         "    scripts/reception-record.py prints, because scripts/check-completion-evidence.py\n"
         "    refuses a completion record whose candidate_identity is not a non-empty string.\n"
         "\n"
@@ -1491,9 +1454,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_fin.add_argument("--result", required=True, choices=("passed", "failed", "timed_out", "cancelled"))
     p_fin.add_argument(
         "--summary-file", default=None,
-        help="JSON object of terminal evidence. `--result passed` additionally requires a "
-             "JSON integer 0 `exit_status`; anything else is refused non-terminally, "
-             "leaving the flight running and re-finishable.",
+        help="JSON object of terminal evidence. On `--result passed` or `failed`, omitting "
+             "it, or a summary whose JSON is `{}` or not an object, ends the flight "
+             "`incomplete`, after which no `finish` records a result for it. On "
+             "`--result passed`, a non-empty summary object without a JSON integer 0 "
+             "`exit_status` is refused, leaving the flight `running` and re-finishable; "
+             "a file that cannot be read or parsed as JSON leaves it `running` on any "
+             "result, and a failed ledger write records nothing.",
     )
     add_common(p_fin)
     p_fin.set_defaults(func=cmd_finish)

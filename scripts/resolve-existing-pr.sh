@@ -299,7 +299,8 @@ _open_mode() {
         _view_out="$("$DEVFLOW_GH" pr view "$_number" --json url --jq .url 2>&1)"; _view_rc=$?
         _url=""
         if [ "$_view_rc" -eq 0 ]; then
-            case "$_view_out" in http*) _url="$_view_out" ;; esac
+            # Match line by line: gh 2.105+ adds hint lines, and a whole-text glob's * spans them.
+            _url="$(printf '%s\n' "$_view_out" | while IFS= read -r _line; do _line="${_line//$'\r'/}"; case "$_line" in (http*/pull/"$_number") printf '%s\n' "$_line"; break ;; esac; done)"
         fi
         if [ -z "$_url" ]; then
             echo "prflow: resolve-existing-pr.sh --open: could not resolve the adopted PR #${_number} URL (gh pr view rc=${_view_rc}): ${_view_out:-<no output>}" >&2

@@ -1027,8 +1027,8 @@ def _parse_verdict(body):
     if not m:
         return None
     raw = m.group(1).strip()
-    # Drop the stub-body suffix scripts/post-review-verdict.sh posts when its lookup finds the
-    # progress comment ("## Verdict: {VERDICT} — full report in PR comment"). This is the DEFAULT cloud
+    # Drop the stub-body suffix scripts/post-review-verdict.sh posts when the progress comment
+    # its lookup finds holds the report ("## Verdict: {VERDICT} — full report in PR comment"). This is the DEFAULT cloud
     # path, so without this strip the primary outcome variable stores
     # "APPROVE — full report in PR comment" instead of "APPROVE" (issue #431 review).
     raw = re.split(r"\s*[—–-]+\s*full report in PR comment", raw, maxsplit=1)[0].strip()

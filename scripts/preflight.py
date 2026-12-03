@@ -10,7 +10,9 @@ before any branch setup begins.
 The ignore-precondition subcommand (issue #693) reports whether a path is
 covered by a gitignore rule, resolved through `git check-ignore` in-process. It
 is the precondition of the §1.1 issue-body cache write: the cache lives in-tree
-under .prflow/tmp/, so it must already be ignored before it is written.
+under .prflow/tmp/, so it must be ignored before it is written. When git answers
+that a path below .prflow/tmp/ is not ignored, the subcommand can create a self-ignoring
+.prflow/tmp/.gitignore and check again.
 Shipping it as a subcommand of this already-granted helper — rather than a new
 bundled helper — keeps the precondition free of any new matcher command head or
 vendored-literal token, so no install.sh-versus-vendor-fetch skew window opens.
@@ -61,6 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from gh_fresh_env import fresh_gh_env
 from path_forms import posix_path
+from self_ignoring_dir import ensure_self_ignoring_dir
 from tree_removal import describe, remove_tree
 
 
@@ -1907,9 +1910,8 @@ def branch_state(args: argparse.Namespace) -> int:
 
 # ── ignore-precondition (issue #693) ─────────────────────────────────────────
 # A precondition of the §1.1 issue-body cache write: the cache lives IN-TREE under
-# .prflow/tmp/, so an ignore rule covering it must already be in effect before it
-# is written (the run never creates one — a new dotfile would itself be an
-# untracked file an unscoped stage would sweep in). Resolving ignore state
+# .prflow/tmp/, so an ignore rule must cover it before it is written (the module
+# docstring states when the subcommand supplies one). Resolving ignore state
 # through git itself means the precondition introduces NO new matcher command
 # head and NO new vendored-literal token: the `git check-ignore` call is an
 # in-process subprocess of the already-granted preflight.py, not a command the
@@ -1996,6 +1998,22 @@ def ignore_precondition(args: argparse.Namespace) -> int:
             print("UNAVAILABLE resolve", flush=True)
             return UNAVAILABLE_EXIT
     ignored = _path_is_ignored(path)
+    if ignored is False:
+        # Never write before that first answer: git refuses a path beyond a symlinked
+        # .prflow or .prflow/tmp, and a guard created through one would land outside
+        # the checkout.
+        top = _repo_toplevel()
+        if top is not None:
+            scratch = os.path.normpath(os.path.join(top, ".prflow", "tmp"))
+            if os.path.normpath(path).startswith(scratch + os.sep):
+                guard = os.path.join(scratch, ".gitignore")
+                existed = os.path.lexists(guard)
+                if ensure_self_ignoring_dir(Path(scratch)):
+                    print(f"preflight.py: {'left the existing' if existed else 'created'} {guard}",
+                          file=sys.stderr)
+                else:
+                    print(f"preflight.py: could not create {guard}", file=sys.stderr)
+                ignored = _path_is_ignored(path)
     if ignored is None:
         print(
             f"preflight.py: git check-ignore could not resolve ignore state for {args.path}",

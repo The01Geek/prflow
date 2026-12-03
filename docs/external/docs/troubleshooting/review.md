@@ -20,6 +20,8 @@ gh pr diff <number>
 
 If either command fails, fix GitHub authentication or repository access first. Pass only the number. The skill expects a bare pull-request number and no extra flags.
 
+When `gh pr diff` fails because the diff is too large (the last line of its error names `too_large`), the review builds the diff itself from the pull request's base and head commits in your checkout and notes that it did. If it cannot, for example because a shallow clone lacks the two commits' merge base, it stops and names the cause. In a shallow clone, fetch more history first, for example with `git fetch --unshallow`.
+
 </Accordion>
 
 <Accordion title="The review targets the wrong branch or commit">
@@ -81,6 +83,7 @@ The common causes are:
 - The verification checklist could not be generated, so the phases that check each claim were skipped. That caps the verdict at `APPROVE WITH CAVEAT` and never lets it be a clean `APPROVE`.
 - The checklist holds at least one item and every item is inconclusive, or an item is inconclusive because verification itself failed, such as a verifier that timed out or returned no usable verdict. The report lists those items under `### ℹ️ Informational — Deferred`.
 - The pull request's previous review could not be established, or the re-check items made from it did not all reach a written checklist. `Run details` then carries a `prior-report: unavailable (<cause>)` line or `seed shortfall: prior report not seeded`.
+- The review could not re-check that the files its checklist was built from were unchanged since the checklist was written.
 - Every finding sat below the fix loop's severity threshold, so the findings were parked as advisory rather than fixed.
 - The shadow pass did not establish agreement, including when it ran inline in the informed loop context after an engine dispatch failed. The summary then reads `shadow agreement not verified`, sometimes with the reason in parentheses. Separate write directories do not isolate reads.
 

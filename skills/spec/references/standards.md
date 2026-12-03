@@ -2,7 +2,7 @@
 
 ### Draft standards
 
-Check the draft for the mistakes drafts most often make:
+Write the draft so that it makes none of the mistakes drafts most often make:
 
 - Overstatement: a claim about every, any, all or none, or a prediction, that says more than a hand-back states.
 - A statement about current code, or about what something does when it runs, that no hand-back states as established, the request's account of it included unless attributed to the requester; one it marks not established written past its established level.
@@ -16,15 +16,13 @@ Check the draft for the mistakes drafts most often make:
 
 Surplus text (a criterion the change does not need, a restated rule, run history) is not on this list: the leanness pass looks for it.
 
-When the repository's spec extension has an `## Audit dimensions` section, also check the draft against each dimension this prints, the text every auditor is given:
+When the repository's spec extension has an `## Audit dimensions` section, also draft against each dimension this prints, the text every auditor is given:
 
 ```bash
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/load-prompt-extension.sh spec --section '## Audit dimensions'
 ```
 
-A failed run, or no output, leaves the check to the list above; say so in its chat line.
-
-Fix each one under `references/revision-delta.md`, preferring to delete or narrow text over adding it. Then say in one chat line what you changed, or that nothing needed changing.
+A failed run, or no output, leaves the list above as the standard.
 
 **Definition of verified**: an item is
 verified only by a read made during this run and returned by a dispatched worker, or made by you where the root has you do a worker's or auditor's job, naming the locator

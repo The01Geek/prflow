@@ -135,12 +135,10 @@ If any drafted assertion cannot be confirmed against the changed code, rewrite t
 
 ### Step 4: Append to Release Notes File
 
-Read `[[RELEASE_NOTES_FILE]]`. Determine today's date and format it as `## Month Day, Year` (e.g., `## March 4, 2026`).
+Determine today's date and format it as `## Month Day, Year` (e.g., `## March 4, 2026`). Read the first 200 lines of `[[RELEASE_NOTES_FILE]]`, reading further only to reach the first `## ` heading or the end of today's section. A read that fails with anything but a not-found error is a failed read (an empty file is not): add no entry, report it to the caller, and continue at Step 4b. Insert in place with an edit that replaces only text you read, never rewriting a non-empty file whole; a refused or unmatched edit or a refused create is a failed write to report to the caller.
 
-- If the date heading does not exist, add it at the top of the file directly below the first H1 heading (e.g., `# Release Notes`), with a blank line before and after. If the file is empty or has no H1 heading, add `# Release Notes` as the first line, then the date heading below it.
-- If the date heading already exists, append the new entry under it (after any existing entries for that date).
-
-After appending, check the file's growth: when it holds more than roughly 50 entries, or its oldest date heading is more than about 90 days old, move the older date sections whole into a dated archive page beside the file (e.g. `release-notes-archive-2026.md`), keep the newest releases in place, and register the archive page in the site's navigation manifest where the docs tree has one (e.g. a `docs.json`) — an unregistered page is invisible to readers. An unbounded single page eventually exceeds what a reader (or a reviewing agent) can load at once.
+- If the date heading does not exist, add it and the entry immediately before the first `## ` heading, with a blank line before the heading, between it and the entry, and after the entry; on a page with no `## ` heading, add them at the end. Add `# Release Notes` as the first line only when the page has neither a `# ` heading nor frontmatter, an empty or missing file included, and report a file you created to the caller.
+- If the date heading already exists, add the new entry after that section's existing entries.
 
 ### Step 4b: Reconcile the CHANGELOG Entry
 
@@ -197,7 +195,7 @@ Release-note entries are customer-facing, so follow the one customer-facing Styl
 
 - Scope: Only write release notes for customer-visible changes
 - Brevity: Each entry should be two to three sentences
-- No duplicates: If a release note for the same PR number already exists — or an existing entry already describes the same user-visible behavior (a rebase, follow-up PR, or squashed pair changes the number without changing the outcome) — do not add another
+- No duplicates: If a note in the lines Step 4 read, or one this branch already added as Step 1's diff shows, has the same PR number or describes the same user-visible behavior (a rebase, follow-up PR, or squashed pair changes the number without changing the outcome), do not add another
 - Tone: Professional and customer-friendly
 - **Do not commit**: Leave committing to the caller
 
@@ -211,7 +209,7 @@ Before completing, verify:
 - [ ] Description is two to three sentences — counted, not estimated
 - [ ] Entry states current behavior; no prior-behavior narration ("no longer", "used to", "previously", "silently")
 - [ ] Step 3b performed: every factual claim in the entry confirmed against the Step-1 diff
-- [ ] Duplicate check covered both the PR number and the described behavior
-- [ ] Archive check performed on `[[RELEASE_NOTES_FILE]]` (entry count / oldest-heading age)
+- [ ] Duplicate check compared both the PR number and the described behavior against the lines Step 4 read and the notes this branch already added per Step 1's diff
+- [ ] A failed Step 4 read or write, or a release-notes file Step 4 created, reported to the caller
 - [ ] Step 4b outcome logged as exactly one of: reconciled, expected changeset-model no-op, legitimate no-op, or failed determination
 - [ ] Nothing committed

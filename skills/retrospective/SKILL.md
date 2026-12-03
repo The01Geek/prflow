@@ -190,8 +190,9 @@ Workpad-absent analysis rule. The absent-workpad sentinels
 The single most important field — pattern detection groups occurrences by
 `categories`. You must pick from this fixed vocabulary — every category that
 genuinely applies, one or more. Do not coin new slugs: a unique slug forms
-no pattern and the loop never acts on it. If nothing fits, use `other` and
-explain why in `descriptors`.
+no pattern and the loop never acts on it. A category your consumer prompt
+extension defines joins this vocabulary as if it were a row of the table below.
+If nothing fits, use `other` and explain why in `descriptors`.
 
 | category | use when |
 |---|---|
@@ -205,7 +206,6 @@ explain why in `descriptors`.
 | `convention-violation` | the bot broke a project convention: a `CLAUDE.md` rule, a `phpcs.xml.dist`/lint rule, a skill instruction, or a workpad invariant. |
 | `unverified-assumption` | the bot claimed something without checking it — a phantom symbol/class, "X already inherits Y so no edit needed", an unverified parent-component behavior, a wrong API rationale. |
 | `issue-quality` | the bottleneck was upstream of implementation — the issue was vague, missing acceptance criteria, missing repro steps, or out of scope. |
-| `tooling-gap` | the failure exposes a defect in the **devflow plugin itself**, its CI workflows, or the composite actions they consume (e.g. the clean-gate let an unclean PR through, a primary source was missing from the bundle, a workflow step is wrong). |
 | `other` | none of the above fits; `descriptors` must say what the failure actually is. |
 
 ### descriptors
@@ -245,7 +245,7 @@ reasoning. Each object:
 `change_type` ∈ `rule-strengthen | rule-add | doc-update | skill-update |
 code-change | template-update | other`. `confidence` ∈ `low | medium | high`.
 
-A pattern whose cause lies in the plugin itself rather than in this repository records `categories` including `tooling-gap`, `change_type` `other`, and an empty `candidate_targets`, with a `summary` naming the plugin behavior at fault — so the weekly orchestrator files an issue to forward upstream instead of an intervention naming a file this repository does not have.
+Test each `candidate_targets` entry against that catalog's *Fix outside the repository* section and name none whose fix lies outside the repository.
 
 ---
 
@@ -279,9 +279,9 @@ newlines that break naive serialization).
 ```
 
 Optional `extension_unreadable` key (consumer prompt-extension handoff).
-When the consumer prompt-extension file is present but you cannot read it, add
-one optional string key `extension_unreadable` to the object above, naming the path
-and the read failure; the return stays exactly one JSON object with nothing else on
+When the consumer prompt-extension file is present but you cannot read it, or you
+cannot read a file it tells you to read, add one optional string key
+`extension_unreadable` to the object above, naming the path and the read failure; the return stays exactly one JSON object with nothing else on
 stdout. Omit the key entirely in every other case.
 
 Required `analysis_provenance` object (evidence the bundle actually carried).

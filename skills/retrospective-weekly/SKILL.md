@@ -1,7 +1,7 @@
 ---
 name: retrospective-weekly
 description: >
-  Run the weekly PRFlow self-improvement loop locally: scan freshly-merged
+  Run the weekly PRFlow retrospective locally: scan freshly-merged
   watched-author PRs, write per-PR retrospective entries (LLM only for PRs
   that fail the mechanical clean-gate), derive recurring patterns, and file
   one human-reviewed GitHub issue per actionable pattern. Use when running
@@ -327,7 +327,7 @@ operate on the file. For each result:
 6. Relay a child-reported unreadable extension. If the parsed object carries an
    `extension_unreadable` key, surface it in the run report by appending a one-line
    record naming the child skill and the reported value —
-   `skip_records+=("Stage A PR #<n>: consumer prompt extension for retrospective present but unreadable: $("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.extension_unreadable' < .prflow/tmp/result-<n>.json)")` — so the operator sees the extension could not be honored. This never fails the PR's analysis; the entry is still appended in step 5.
+   `skip_records+=("Stage A PR #<n>: consumer prompt extension for retrospective not fully read: $("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.extension_unreadable' < .prflow/tmp/result-<n>.json)")` — so the operator sees the extension could not be honored. This never fails the PR's analysis; the entry is still appended in step 5.
 
 ---
 
@@ -496,7 +496,7 @@ truncations=() # will hold {tag, delivered, total, selected} objects — one per
 ### Step 8 — Stage B: File one issue per selected finding
 
 For each actionable pattern, a Stage B subagent returns a ranked `findings` array
-(one to three sub-patterns), and the orchestrator files **one GitHub issue per
+(at most three sub-patterns), and the orchestrator files **one GitHub issue per
 selected finding** via `meta-issue.sh` — under an opaque `<category>-<subslug>`
 filing key composed by the composer. Which findings become filings is decided by
 `lib/select-findings.sh`, the owner of that decision on the findings-array path;
@@ -809,7 +809,7 @@ shell command). Then:
   running `filed_this_run`). You do
   not re-derive the per-category or open-total comparands here — the helper owns
   them. An empty `findings` array files nothing and records a per-pattern report
-  line, distinct from the malformed blocker.
+  line, distinct from the malformed blocker. Each `dropped` element records one more.
 - A result carrying a top-level `title` and `body` and no `findings` array → the
   deployed-subagent coexistence path: treat it as one finding with an absent subslug
   and file under the bare category key (`--tag`/`--slug` = `$SLUG`), cap-checked
@@ -830,21 +830,14 @@ composed key — to `filed_slugs` for Step 9's annotation, which indexes on the 
 if [ ! -x "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh ]; then
     blockers+=("Pattern ${SLUG}: run-jq.sh wrapper not found or not executable (unresolved anchor, missing wrapper, or lost +x bit; fix the anchor) — not filed")
 
-# Relay a child-reported unreadable consumer extension — informational,
-# never blocks filing, and read on every non-anchor shape.
 elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -e '(.findings | type) == "array"' < ".prflow/tmp/result-${SLUG}.json" >/dev/null 2>&1; then
     # ── Findings-array path: select-findings owns the selection ──
     EXT_UNREADABLE=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.extension_unreadable // empty' < ".prflow/tmp/result-${SLUG}.json")
-    [ -n "$EXT_UNREADABLE" ] && echo "::warning::retrospective Stage B (pattern ${SLUG}): consumer prompt extension for retrospective-audit present but unreadable: ${EXT_UNREADABLE}" >&2
+    [ -n "$EXT_UNREADABLE" ] && echo "::warning::retrospective Stage B (pattern ${SLUG}): consumer prompt extension for retrospective-audit not fully read: ${EXT_UNREADABLE}" >&2
+    while IFS= read -r _dr; do skip_records+=("Pattern ${SLUG}: Stage B dropped $_dr"); done < <("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.dropped // [] | if type == "array" then .[] | "sub-pattern \(.subslug? // "unnamed") under its outside-the-repository rule: \(.reason? // "no reason given")" else "sub-patterns, but its dropped value is not a list" end | gsub("\\s+"; " ")' < ".prflow/tmp/result-${SLUG}.json")
     if [ "$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.findings | length' < ".prflow/tmp/result-${SLUG}.json")" -eq 0 ]; then
-        # Empty findings array: file nothing, record a per-pattern report LINE —
-        # distinct from the malformed blocker.
         skip_records+=("Pattern ${SLUG}: Stage B returned an empty findings array — nothing to file for this pattern")
     else
-        # The eligible-findings projection gate is retro-helper.sh's
-        # `projection-eligible-findings` (wrapping devflow_projection_eligible_findings): it
-        # reads the findings array from projection-in.json and writes the eligible subset to
-        # projection-out.json plus the dropped set to projection-dropped.json.
         "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -c '.findings' < ".prflow/tmp/result-${SLUG}.json" > .prflow/tmp/retro-helper/projection-in.json
         if ! .prflow/vendor/prflow/scripts/retro-helper.sh projection-eligible-findings \
             && ! "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/retro-helper.sh projection-eligible-findings; then
@@ -956,7 +949,7 @@ elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in 
 elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -e '.title and .body' < ".prflow/tmp/result-${SLUG}.json" >/dev/null 2>&1; then
     # ── Legacy title/body coexistence path: bare category key, cap-checked ────
     EXT_UNREADABLE=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.extension_unreadable // empty' < ".prflow/tmp/result-${SLUG}.json")
-    [ -n "$EXT_UNREADABLE" ] && echo "::warning::retrospective Stage B (pattern ${SLUG}): consumer prompt extension for retrospective-audit present but unreadable: ${EXT_UNREADABLE}" >&2
+    [ -n "$EXT_UNREADABLE" ] && echo "::warning::retrospective Stage B (pattern ${SLUG}): consumer prompt extension for retrospective-audit not fully read: ${EXT_UNREADABLE}" >&2
     if ! "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -e -f "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/projection-gate.jq < ".prflow/tmp/result-${SLUG}.json" >/dev/null 2>&1; then
       blockers+=("Pattern ${SLUG}: legacy Stage B result omitted because its projection disposition was missing, inconsistent, or unmatched — not filed")
     else

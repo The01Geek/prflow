@@ -22,7 +22,7 @@
   blocked in a data-less authoring context.
 - [ ] **Re-derivation handles.** Write a bolded `**Verified:**` label, the repository path in
   backticks, and a double-quoted sentence of at least eight characters copied verbatim from that
-  file (the recognized quotation used by the handle-repair steps). Step 3.6's draft checks run
+  file (the recognized quotation used by the handle-repair steps). The draft checks run
   `scripts/check-verified-premises.py` over the draft; inspect its `handle=` and `ungraded_claim=`
   report to check the handles and catch verification claims in ungraded shapes. An implementing run
   re-checks the filed issue with the same helper. Two forms the helper cannot grade stay prose,

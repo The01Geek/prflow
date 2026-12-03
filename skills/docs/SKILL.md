@@ -47,7 +47,7 @@ Step 3 (release notes) is deliberately ungated: the release-notes skill itself n
 
 ### Per-step outcomes
 
-Each step ends in exactly one of four outcomes, and the Final Summary names one per step: **completed** (the nested skill ran to its own completion), **skipped** (disabled by config), **failed** (the nested skill errored, or its Skill-tool load returned an error instead of a skill body), or **unestablished** (the gate or load state could not be determined). On a failed or unestablished step, record the outcome and continue to the next step — this router composes no prose of its own, so never improvise the failed step's work in its place.
+Each step ends in exactly one of four outcomes, and the Final Summary names one per step: **completed** (the nested skill ran to its own completion), **skipped** (disabled by config), **failed** (the nested skill errored or reported a failed read or write of the release-notes page, or its Skill-tool load returned an error instead of a skill body), or **unestablished** (the gate or load state could not be determined). On a failed or unestablished step, record the outcome and continue to the next step — this router composes no prose of its own, so never improvise the failed step's work in its place.
 
 A nested skill may also end by printing a single `prflow-docs-outcome: ` line — a machine record its caller routes on, such as Step 1's `bootstrap-required`. Copy every such line into the Final Summary **verbatim and unmodified**, name that step by its outcome value rather than `completed`, do not perform the work the nested skill declined, and continue to the next step.
 
@@ -92,7 +92,7 @@ After the last step, provide a brief summary listing:
 - Internal doc files added or edited (Step 1)
 - Step 1's public-doc impact list, carried forward verbatim (or its explicit "public-doc impact: none")
 - External doc files added or edited (Step 2)
-- Release note entry added or skipped with reason (Step 3)
+- Release note entry added or skipped with reason, and everything the release-notes skill reported to its caller (Step 3)
 - Any config gate whose read was refused, reported as `unestablished`
 - Every `prflow-docs-outcome: ` line a step printed, verbatim
 - Every line your caller's instruction asked you to return, verbatim
