@@ -50,8 +50,8 @@
   deletions: (.deletions // null),
   changed_files: (.changed_files // null),
   summary: (if ((.reflections // []) | length) > 0
-    then "PR merged with no review comments, no outstanding /review REJECT, no substantive human commits after the bot, no CI failures, and a Complete workpad; recorded informational reflection note(s) with no analysis-forcing friction."
-    else "PR merged with no review comments, no outstanding /review REJECT, no substantive human commits after the bot, no CI failures, and a Complete workpad — no retrospective signal."
+    then "PR merged with no review comments, no outstanding /review REJECT, no non-merge commits after the run boundary, no CI failures, and a Complete workpad; recorded informational reflection note(s) with no analysis-forcing friction."
+    else "PR merged with no review comments, no outstanding /review REJECT, no non-merge commits after the run boundary, no CI failures, and a Complete workpad — no retrospective signal."
     end),
   suggested_interventions: []
 }

@@ -76,6 +76,8 @@ PRFlow delivers a **review-ready** PR for your final human review and merge — 
 
 A developer or team shipping in a **large, business-grade codebase**, already on Claude Code + GitHub, who wants agentic coding to complete a real ticket — branch, tests, review, docs — not just draft a snippet.
 
+Product managers on that team who have a local PRFlow setup can record a user story themselves with `/prflow:story`, in product terms, for a developer to refine.
+
 ## The workflow, end to end
 
 The intended way to drive PRFlow — from a feature request to a reviewed pull request:
@@ -159,7 +161,9 @@ in [Cloud triggers](https://prflow.ai/docs/runs/cloud/triggers).
 | `/prflow:docs-sync-internal` · `-sync-external` · `-release-notes` | Update internal docs, align external docs, generate release notes |
 | `/prflow:docs-verify <topic>` · `-bootstrap-internal` · `-bootstrap-external` | Verify one topic; stand up internal/external docs from scratch |
 | `/prflow:spec` | Rough idea → well-structured GitHub issue |
+| `/prflow:story` | Guided interview for a product manager: file a user story in product terms, for a developer to refine with `/prflow:spec` |
 | `/prflow:init` | One-time setup: scaffold `.prflow/config.json` + refresh the schema |
+| `/prflow:optimize` | Audit agent-instruction files, skill extensions, config, your memory and the working environment for stale, duplicated, conflicting or misplaced PRFlow guidance and setup; apply only the edits, worktree clean-ups and auto-memory clean-ups you approve |
 | `/prflow:help [short description of what went wrong]` | Troubleshoot a PRFlow problem: check your setup, give one verdict, and write a local bug report for a likely PRFlow bug, or for an undetermined verdict when you ask for one |
 | `/prflow:retrospective-weekly` | The weekly retrospective ([details](#the-self-improving-loop)) |
 

@@ -15,8 +15,14 @@ Use these pages when you know what you want and need the exact wording.
   <Card title="Release Notes" icon="sparkles" href="/release-notes">
     User-visible changes, fixes and upgrade notes for recent releases.
   </Card>
-  <Card title="2026 Archive" icon="box-archive" href="/docs/reference/release-notes-archive-2026">
-    Earlier 2026 release notes, kept for reference.
+  <Card title="October 2026 Archive" icon="box-archive" href="/docs/reference/release-notes-archive-2026-10">
+    October 2026 release notes, kept for reference.
+  </Card>
+  <Card title="September 2026 Archive" icon="box-archive" href="/docs/reference/release-notes-archive-2026-09">
+    September 2026 release notes, kept for reference.
+  </Card>
+  <Card title="July and August 2026 Archive" icon="box-archive" href="/docs/reference/release-notes-archive-2026">
+    July and August 2026 release notes, kept for reference.
   </Card>
 </CardGroup>
 

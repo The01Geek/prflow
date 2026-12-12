@@ -379,7 +379,7 @@ If the scaffolder exits non-zero (exit 2 = templates not found next to the scrip
 
 A repository with no developer documentation makes every later `/prflow:implement` and `/prflow:review` run rediscover the codebase — the same cost, forever. This step surfaces that gap once and offers to close it; like the project-memory check below it writes no setting and never blocks or fails init.
 
-Resolve the repo root first — on failure, produce no output at all (the same defensive resolution the project-memory check uses):
+Resolve the repo root first — on failure, produce no output at all:
 
 ```bash
 DOCS_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || DOCS_ROOT=
@@ -431,56 +431,12 @@ If — and only if — this run is under a VS Code Copilot harness, tell the use
 
 ## Finally: advisory project-memory check (CLAUDE.md)
 
-Config is scaffolded and the preflight has run, so init has already succeeded — this last step is a purely advisory project-memory check that never creates, writes, or edits `CLAUDE.md` (or any agent-instruction file) and never blocks or fails init regardless of what it finds. A repo with no `CLAUDE.md` gives PRFlow's automations no project memory, so `/prflow:review` and `/prflow:implement` run without the conventions, gotchas, and architecture notes that materially improve their output. Surface that gap once, here, without ever touching a file.
+Config is scaffolded and the preflight has run, so init has already succeeded. This last step is purely advisory: it never creates, writes or edits `CLAUDE.md` or `AGENTS.md`, never blocks or fails init, and dispatches no subagent. A repository with no `CLAUDE.md` gives PRFlow's runs no project memory, so surface that gap once, here.
 
-Resolve the repo root and probe for the relevant files using only `git rev-parse --show-toplevel` and POSIX `test -f` (no GNU-only flags, so macOS/BSD behave identically). Resolve the root defensively — if `git rev-parse` fails (init run outside a git repo, or a corrupt/missing `.git`) it would otherwise leave `$ROOT` empty and every probe would test `/CLAUDE.md`, falsely reporting "absent" and emitting a misleading nudge; silence its stderr and skip the whole check (emit nothing) when the root can't be resolved:
-
-```bash
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || ROOT=
-# Cannot resolve the repo root → skip the advisory check entirely (never probe "/").
-[ -n "$ROOT" ] || return 0 2>/dev/null || exit 0
-# CLAUDE.md detection is repo-root only (nested, ~/.claude, and CLAUDE.local.md are out of scope).
-[ -f "$ROOT/CLAUDE.md" ] && echo "claude-md: present" || echo "claude-md: absent"
-# AGENTS.md is matched across its common spellings (`AGENTS.md`/`agents.md`/`AGENT.md`/`agent.md`),
-# rather than a GNU-only `find -iname`. Case-insensitive matching applies only on a
-# case-insensitive FS. These all denote one logical convention, so report it AT MOST ONCE;
-# first match wins. Accumulate the deduped hits into $detected so the CLAUDE.md-present check
-# below reuses this list.
-detected=
-agents_seen=
-for f in "AGENTS.md" "agents.md" "AGENT.md" "agent.md"; do
-  [ -f "$ROOT/$f" ] && { [ -n "$agents_seen" ] || { echo "agent-file: $f"; detected="$detected $f"; }; agents_seen=1; }
-done
-# The remaining files have a single canonical casing — no dedup needed.
-for f in ".github/copilot-instructions.md" "GEMINI.md" ".cursorrules"; do
-  [ -f "$ROOT/$f" ] && { echo "agent-file: $f"; detected="$detected $f"; }
-done
-```
-
-The `@`-import paths you cite are repo-root-relative, matching how Claude Code resolves `CLAUDE.md` imports — `@AGENTS.md`, `@.github/copilot-instructions.md`, `@GEMINI.md`, `@.cursorrules`. When `CLAUDE.md` is present, check every detected agent file the same loop-driven way (don't hand-pick one) — for each existing file, grep `CLAUDE.md` for its `@`-path and treat a miss as an unreferenced file. Reuse the exact deduped list the detection above emitted (its `agent-file:` names — capture them into `$detected`), in the same shell so `$ROOT` is still set; do not re-probe/re-glob here, or the AGENTS.md dedup would be undone and one physical file flagged under several spellings again:
+Read `${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}/../optimize/references/repo-file-checks.md` with the file-read tool, never through the Skill tool, and load the `optimize` skill's extension for this check:
 
 ```bash
-# `$detected` = the deduped `agent-file:` names captured above — NOT a fresh re-glob.
-# Case-insensitive match (-i): the detected casing (e.g. `@AGENTS.md`) may differ from how the
-# user wrote the @-import in CLAUDE.md (e.g. `@agents.md`), and a case-sensitive grep would
-# falsely flag a correctly-wired import as unreferenced.
-# Gate the loop on CLAUDE.md's existence explicitly, so the no-CLAUDE.md paths never grep a
-# missing target.
-if [ -f "$ROOT/CLAUDE.md" ]; then
-  for f in $detected; do
-    # A referenced file prints nothing; a no-match OR a grep read error prints
-    # "unreferenced: @$f" — a read error conservatively reports the file as unreferenced
-    # (nudging the user to check it) rather than silently dropping it.
-    if grep -qiF "@$f" "$ROOT/CLAUDE.md"; then :; else echo "unreferenced: @$f"; fi
-  done
-fi
+"${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/load-prompt-extension.sh optimize
 ```
 
-Compose output per this four-case matrix, and say nothing when nothing is actionable (so successful re-runs stay clean):
-
-- No `CLAUDE.md`, no detected agent file → emit exactly one nudge: recommend the built-in `/init` command to create a `CLAUDE.md`, noting that project memory improves PRFlow's review/implement results. (Say nothing about `@`-imports — there is nothing to reuse.)
-- No `CLAUDE.md`, one or more detected agent files present → the same nudge to the built-in `/init`, plus name each existing file and tell the user to reference it from the new `CLAUDE.md` via its `@`-import path (e.g. "you already have `AGENTS.md` — reference it with `@AGENTS.md`"). Emit one nudge per *physical* file — the detection above already collapses AGENTS.md's spelling/case variants to a single entry, so never cite the same file under several spellings.
-- `CLAUDE.md` present but it does not already reference an existing detected agent file → suggest adding that file's `@`-import to `CLAUDE.md` (name the file and its `@`-path); no `/init` nudge.
-- `CLAUDE.md` present and it already references each existing detected agent file via `@`-import (or no such files exist) → produce no project-memory output at all.
-
-Remember: the built-in `/init` is a *different* command from `/prflow:init` (it lives in Claude Code itself) — recommend it, but never run it on the user's behalf here.
+Handle that load's outcomes as this skill's own extension load does, applying its text to this check only. Then run only the references file's *Repository root*, *Reading files* and *Agent-instruction-file check* sections and print that check's result, or nothing when it reports nothing or did not run. Print no not-run or not-followed listing. The one exception: when the references file itself cannot be read and `git rev-parse --show-toplevel` prints a path, say in one line that the project-memory check did not run, naming the references file's path.

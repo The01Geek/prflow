@@ -43,7 +43,7 @@ The shipped `devflow-retrospective.yml` workflow runs the same loop on a weekly 
   | `prflow_retrospective.max_open_per_category` | Nonnegative integer | `2` | Limits the number of open retrospective issues in one category. | `"max_open_per_category": 2` |
   | `prflow_retrospective.max_prs_per_run` | Positive integer | `500` | Soft cap on scanned pull requests. | `"max_prs_per_run": 500` |
   | `prflow_retrospective.audit_bundle_cap` | Positive integer | `10` | Limits how many pull request records are considered for each recurring pattern. Zero and negative values are rejected. | `"audit_bundle_cap": 10` |
-  | `prflow_retrospective.diff_byte_cap` | Positive integer bytes | `204800` | Large diffs are omitted from the pull request information used for retrospective analysis. | `"diff_byte_cap": 204800` |
+  | `prflow_retrospective.diff_byte_cap` | Integer, 0 to 999999999 | `204800` | Large diffs are omitted from the pull request information used for retrospective analysis, and the patches of commits made after the run are cut at this size. | `"diff_byte_cap": 204800` |
 
   These limits keep one run from filing a burst of issues into your tracker. Raise them only after you have read what a run files at the default settings.
 </Accordion>

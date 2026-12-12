@@ -69,7 +69,7 @@ Skip this step when the external toggle printed `false` — record "external doc
 
 Invoke the Skill tool with `skill: docs-sync-external` and follow its instructions exactly.
 
-Use the internal documentation you updated in Step 1 as your primary source of truth when comparing against external docs, and treat Step 1's public-doc impact list plus the branch diff as the comparison scope — every listed item must be aligned or explicitly reported as needing no external change (if Step 1 was skipped, use the branch diff as the source of truth and scope instead).
+Start from the internal documentation you updated in Step 1 when comparing against external docs, checking it against the code, which decides what is true, and treat Step 1's public-doc impact list plus the branch diff as the comparison scope — every listed item must be aligned or explicitly reported as needing no external change (if Step 1 was skipped, start from the branch diff and use it as the scope instead).
 
 After completing Step 2, note what you changed — you will need this context for Step 3.
 

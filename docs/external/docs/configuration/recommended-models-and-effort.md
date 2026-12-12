@@ -9,6 +9,7 @@ These recommendations cover the session you start a command in. `/prflow:help` r
 | --- | --- | --- |
 | `spec` | Opus 5.5 (`claude-opus-5-5`) | `high` or above |
 | `implement` | Opus 5.5 (`claude-opus-5-5`) | `low`; `medium` for exceptionally complex implementations |
+| `optimize` | Opus 5.5 (`claude-opus-5-5`) | `high` or above |
 
 Commands without a row have no recommendation.
 

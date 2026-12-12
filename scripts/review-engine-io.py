@@ -99,7 +99,8 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                    `criteria.json` in the run directory (each row's text after `- [ ] `,
                    joined by newlines; an authored copy is then a helper-owned clash, and
                    an absent or unusable file stops unless the authored part carries
-                   the field), validate the whole return, write it atomically.
+                   the field), validate the whole return, fold flat `phase3_findings`
+                   signatures (`_fold_signature`), write it atomically.
 
 Every result is one JSON object whose `status` is `ok`, `empty` (setup only: the diff has
 no rows) or `error`, and an error's `step` is one of STOP_STEPS. Exit codes: 0 ok/empty,
@@ -1331,6 +1332,16 @@ def _report_text(path):
     return text
 
 
+def _fold_signature(row):
+    """Fold an unsigned finding's flat `file`/`line_range`/`kind` into `defect_signature`. Never drop
+    or reorder rows: `criterion_exempt`, `phase4_demoted` and `reject_drivers` name findings by position."""
+    if not (isinstance(row, dict) and row.get('defect_signature') is None
+            and all(isinstance(row.get(k), str) and row[k] for k in ('file', 'kind'))):
+        return row
+    sig = {k: row[k] for k in ('file', 'line_range', 'kind') if k in row}
+    return {**{k: v for k, v in row.items() if k not in sig}, 'defect_signature': sig}
+
+
 def cmd_return(args):
     run_dir = Path(args.run_dir)
     if args.entry not in ('step1', 'shadow') or not args.iteration.isdigit():
@@ -1378,6 +1389,7 @@ def cmd_return(args):
     head = args.head.strip()
     if not HEX40_RE.match(head):
         raise Stop('arguments', '--head is the commit Phase 0.2 produced diff.patch at, as full hex')
+    authored['phase3_findings'] = [_fold_signature(row) for row in authored['phase3_findings']]
     result = {'dispatch_mode': 'fanned-out', **authored, 'diff_produced_at_head': head}
     checklist_items, merged, verification = 'skipped', 0, 'skipped'
     if not args.no_checklist:
@@ -1648,21 +1660,20 @@ def _breaks_windows_name_rule(component):
 
 def _view_target(path, stored_rel, view_dir):
     """Where `stored_rel` is written under `view_dir`, or None when the Windows name rule is on
-    and a component breaks it. The rule runs first because resolve() reads `a:b` as a path
-    relative to drive A:."""
+    and a component breaks it. The rule runs first because on Windows joining a drive-led name
+    such as `a:b` drops the view folder."""
     if WINDOWS_NAME_RULE and any(map(_breaks_windows_name_rule, stored_rel.split('/'))):
         return None
     return _resolve_view_path(path, stored_rel, view_dir)
 
 
 def _resolve_view_path(path, stored_rel, view_dir):
-    """`stored_rel` resolved under `view_dir`, refusing a join that resolves outside the view.
-    Callers go through _view_target."""
-    target = (view_dir / stored_rel).resolve()
-    try:
-        target.relative_to(view_dir.resolve())
-    except ValueError as exc:
-        raise Stop('view-path', f'entry path {path!r} escapes the view directory') from exc
+    """`stored_rel` joined under `view_dir`, refusing a join that is not inside `view_dir` by
+    path text. Never resolve only one side: when `view_dir`'s path holds a link, every entry
+    would stop. Callers go through _view_target."""
+    target = view_dir / stored_rel
+    if not target.is_relative_to(view_dir):
+        raise Stop('view-path', f'entry path {path!r} escapes the view directory')
     return target
 
 
@@ -1958,6 +1969,7 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
         # Outside the removal below: a folder this call did not create is never deleted.
         raise Stop('view-write', f'could not create {view_dir}: {exc}') from exc
     try:
+        target_dir = fs_view_dir.resolve()
         start = time.perf_counter()
         raw_entries = _ls_tree(commit, root)
         blob_oids = [oid for mode, gtype, oid, _ in raw_entries
@@ -1975,7 +1987,7 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
                 continue
             prepare = time.perf_counter()
             stored_rel, renamed = _stored_view_rel(path)
-            target = _view_target(path, stored_rel, fs_view_dir)
+            target = _view_target(path, stored_rel, target_dir)
             timing['prepare'] += time.perf_counter() - prepare
             if mode == GIT_MODE_SYMLINK:
                 # Recorded, never written as a followable link (AC8 unsafe-path).
@@ -2001,8 +2013,9 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
                         raise Stop('view-path', f'stored path {stored_rel!r} collides with an already-'
                                                 f'materialized entry of the same stored name (a harness '
                                                 f'.src rename and a tracked .src blob)')
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    # Never compare path strings to detect a fold: macOS resolve() keeps the given
+                    if '/'.join(parts[:-1]) not in written_dirs:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                    # Never compare path strings to detect a fold: the target keeps the stored
                     # spelling. The view folder starts empty, so an existing target is an earlier entry's.
                     exists = target.exists()
                     timing['prepare'] += time.perf_counter() - start

@@ -71,8 +71,6 @@ Extract the linked issue number from the PR body (look for patterns like `Closes
 gh issue view <ISSUE_NUMBER> --json title
 ```
 
-Use the issue title as the basis for the release note's Short Title in Step 3. This ensures the release note title matches the original issue description.
-
 ### Step 2: Determine Customer-Visible Impact
 
 Ask yourself: Would a customer notice this change?
@@ -97,28 +95,27 @@ If the PR is not customer-visible, skip Steps 3, 3b, and 4 — do not write a re
 
 ### Step 3: Draft the Release Note Entry
 
-An entry is three parts in one bullet, in this order: the user-visible outcome stated in present tense, then the action the reader takes (omitted when there is none), then one linked tracker reference. Write it as:
+An entry is three parts in one bullet, in this order: the user-visible outcome stated in present tense, then the action the reader takes (omitted when there is none, with no update sentence in its place), then one linked tracker reference. Write it as:
 
 ```
 - **Short user-outcome title** — Two to three sentence description of what changed and why it matters to customers. ([#<number>](<issue or PR URL>))
 ```
 
-- Short user-outcome title: Start from the GitHub Issue title from Step 1b, rephrased into the outcome a user sees; keep it faithful to the original issue title.
+- Short user-outcome title: The outcome a user sees from what the diff ships; reuse the Step 1b issue title, rephrased into that outcome, only when it already describes the shipped change.
 - Description: The entry IS the TLDR — the shared writing standard's TLDR-opening rule is satisfied by the entry itself, so never write a separate opening sentence before the substance.
 - Reference: One linked issue or PR number, so a reader can click through — a bare `(#123)` renders as plain text in most viewers. <!-- pruned-path-ok: illustrative reference format, not a citation -->
-- Closer: Where no user action is required, end with the exact sentence "You get this through the normal plugin update." (or the repository's equivalent update sentence, chosen once and reused verbatim); where the user must act, state the action instead — never both.
 
 Write the current behavior, not the change history: each sentence states what the product does now and why that matters. The words "no longer", "used to", "previously", and "silently" signal you are narrating the prior behavior for someone who remembers it — recast such a sentence as the outcome a first-time reader sees today.
 
 The change's kind (feature, fix, improvement) guides Step 2's visibility call and your emphasis; it does not appear in the entry text. Example entries at the target length:
 
 ```
-- **Cloud runs retry a failed checkout** — A cloud run that fails while checking out the repository now retries once before reporting an error. Runs interrupted by a transient network fault complete on their own. You get this through the normal plugin update. ([#NNN](https://github.com/example/repo/issues/NNN))
+- **Cloud runs retry a failed checkout** — A cloud run that fails while checking out the repository now retries once before reporting an error. Runs interrupted by a transient network fault complete on their own. ([#NNN](https://github.com/example/repo/issues/NNN))
 - **Review comments show the exact failing line** — Review findings link the precise line they refer to instead of the file top. You can jump straight from a finding to the code it describes. ([#NNN](https://github.com/example/repo/issues/NNN))
-- **Issue titles keep their original wording in release notes** — A fix stops release-note titles from being rewritten away from the issue's own words. Entries now match what you filed. You get this through the normal plugin update. ([#NNN](https://github.com/example/repo/issues/NNN))
+- **CSV exports include hidden columns** — A CSV export holds every column of the table, hidden ones included. You can rebuild the full table from one export. ([#NNN](https://github.com/example/repo/issues/NNN))
 ```
 
-After drafting (and again after Step 3b's corrections), count the description's sentences: more than three means rewrite until the entry fits the cap — trim qualifications, not accuracy.
+After drafting (and again after Step 3b's corrections), count the description's sentences: more than three means rewrite until the entry fits the cap, keeping every condition rule 8 of the shared writing standard keeps.
 
 ### Step 3b: Verify Every Factual Claim in the Draft Against the Code
 
@@ -130,8 +127,9 @@ A release note copied from issue, PR, or plan prose inherits every contradiction
 - Names and identifiers (permission keys, feature-flag names, route paths, file names, setting keys, menu labels) — `grep` the changed code and confirm the identifier exists exactly as written and lives where the note implies. Use the key the code actually checks (e.g. `reports/comparison-report`), not a shortened guess (`report`).
 - Scope of the change — if the diff removed or added more than one user-visible thing (e.g. two files removed, two settings deleted), the release note must account for each one, or you must consciously decide one is not customer-visible and say so in the Step-3 reasoning. A release note covering only the first of two shipped removals is a half-edit.
 - Described behavior — confirm the "what changed and why it matters" sentence matches the post-change implementation, not a draft of it.
+- Stated scope — confirm every sentence of the entry that states what the product or code does, its title included, is true at the scope it states, as rule 8 of the shared writing standard defines it.
 
-If any drafted assertion cannot be confirmed against the changed code, rewrite the entry until it can — never ship a customer-facing claim on faith. If verification reveals the change is *not* actually customer-visible after all, discard the draft release note, skip Step 4, and proceed directly to Step 4b (per Step 2).
+Check each sentence again after any rewrite, a cap rewrite after these corrections included, before Step 4 appends the entry. If any drafted assertion cannot be confirmed against the changed code, rewrite the entry until it can — never ship a customer-facing claim on faith. If verification reveals the change is *not* actually customer-visible after all, discard the draft release note, skip Step 4, and proceed directly to Step 4b (per Step 2).
 
 ### Step 4: Append to Release Notes File
 
@@ -208,7 +206,7 @@ Before completing, verify:
 - [ ] Entry matches the format: bolded user-outcome title, ` — ` separator, linked tracker reference
 - [ ] Description is two to three sentences — counted, not estimated
 - [ ] Entry states current behavior; no prior-behavior narration ("no longer", "used to", "previously", "silently")
-- [ ] Step 3b performed: every factual claim in the entry confirmed against the Step-1 diff
+- [ ] Step 3b performed: every factual claim in the entry, title included, confirmed against the Step-1 diff at the scope it states, after the last rewrite
 - [ ] Duplicate check compared both the PR number and the described behavior against the lines Step 4 read and the notes this branch already added per Step 1's diff
 - [ ] A failed Step 4 read or write, or a release-notes file Step 4 created, reported to the caller
 - [ ] Step 4b outcome logged as exactly one of: reconciled, expected changeset-model no-op, legitimate no-op, or failed determination

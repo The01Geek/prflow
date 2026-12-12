@@ -443,8 +443,7 @@ def iter_view:
      # would otherwise collapse two separate records and undercount. The reported
      # `iterations` list still carries the `.iter` values for legibility.
      ( [ range(0; ($iters | length)) as $i
-         | ($iters[$i].iter) as $label
-         | $iters[$i].defect_kinds[] | {kind: ., pos: $i, iter: $label} ]
+         | $iters[$i].defect_kinds[] | {kind: ., pos: $i, iter: $iters[$i].iter} ]
        | group_by(.kind)
        | map({ kind: (.[0].kind),
                iterations: ([.[].iter] | unique),

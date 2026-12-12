@@ -22,14 +22,13 @@
 #   A single context bundle object as emitted by fetch-pr-context.sh, which
 #   must contain a ".signals" object with these fields:
 #     review_comments_count     <int>    — human review comments left on the PR
-#     post_bot_commits          <int>    — non-merge commits after the last
-#                                          bot/PR-author commit that are positively
-#                                          human-attributable: counted when EITHER
-#                                          login is non-blank, does not end in [bot]
-#                                          and is not the PR author. A commit whose
-#                                          two logins are both blank or absent is
-#                                          agent-side, never human (unknown is not a
-#                                          human), so it is not counted
+#     post_bot_commits          <int|"unavailable"> — non-merge commits dated
+#                                          after (or undated) the run boundary (the PR's earliest
+#                                          ready_for_review by a [bot] actor or the
+#                                          PR author), or "unavailable" when no
+#                                          boundary could be read or the commit list is
+#                                          empty or unusable. Any non-number
+#                                          never grades clean
 #     ci_failures_during_pr     <int>    — check-runs on the head SHA, across every
 #                                          page, whose conclusion is a real red
 #                                          signal. Superseded runs (cancelled,
@@ -78,7 +77,10 @@
 #     • review_reject_outstanding == false
 #     • ci_status_unknown        == false
 #     • ci_failures_during_pr    == 0
-#     • post_bot_commits         == 0
+#     • post_bot_commits         is the number 0 (a non-number — "unavailable",
+#                                 null, an absent key — fails closed with the
+#                                 reason "post-run commit count unavailable",
+#                                 checked after the workpad arms)
 #     • review_comments_count    == 0
 #     • workpad_final_status     is "Complete" (an absent workpad — "", null, or
 #                                 an absent key — fails closed with the reason
@@ -138,15 +140,19 @@
 | ($s.workpad_final_status) as $wfs
 | ($wfs == "Complete") as $workpad_ok
 | (($wfs == "") or ($wfs == null)) as $workpad_absent
+# Keep the number test: jq orders every string above every number, so an
+# unguarded `> 0` reads "unavailable" as positive and its own arm never fires.
+| ($s.post_bot_commits | type == "number") as $pbc_known
 |
   if   ($rro_readable | not)                      then { clean: false, reason: "review-verdict signal unreadable" }
   elif $rro                                       then { clean: false, reason: "outstanding /review REJECT" }
   elif ($s.ci_status_unknown // false)            then { clean: false, reason: "CI status could not be read" }
   elif $s.ci_failures_during_pr   > 0             then { clean: false, reason: "CI failures during PR" }
-  elif $s.post_bot_commits        > 0             then { clean: false, reason: "human commits after the bot" }
+  elif $pbc_known and $s.post_bot_commits > 0     then { clean: false, reason: "commits after the run boundary" }
   elif $s.review_comments_count   > 0             then { clean: false, reason: "review comments present" }
   elif $workpad_absent                            then { clean: false, reason: "workpad absent or status unknown" }
   elif ($workpad_ok | not)                        then { clean: false, reason: "workpad status not Complete" }
+  elif ($pbc_known | not)                         then { clean: false, reason: "post-run commit count unavailable" }
   elif $friction_count            > 0             then { clean: false, reason: "friction reflections present" }
   else                                                 { clean: true,  reason: "all clean signals" }
   end

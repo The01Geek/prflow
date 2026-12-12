@@ -35,7 +35,7 @@ The generated body uses a fixed set of sections:
 | `## Summary` | One to three bullets saying what changed and why. |
 | `## Changes` | The changes grouped by area or concern, one line per area. |
 | `## Resolves` | `Resolves #N`. Omitted when no issue number is known. |
-| `## Test Plan` | Concrete verification steps as a checklist. |
+| `## Test Plan` | Concrete verification steps as a checklist. PRFlow writes no line for an automated verification run with no result yet. |
 | `## Post-Merge Verification` | Items that can only be checked after merge or deploy. Omitted when there are none. |
 | `## Deferred Findings` | Review findings deliberately left for later. Omitted when there are none. |
 
@@ -55,7 +55,7 @@ Deferred Findings is rebuilt from the review deferral manifest, and entries whos
 
 Your own content survives:
 
-- Test Plan items you added stay, as long as they still apply. Items for changes that no longer exist are removed.
+- Test Plan items you added stay, as long as they still apply. Items for changes that no longer exist are removed, and so is a line reporting an automated verification run's status as requested, in progress or not yet run.
 - Existing issue links stay alongside a newly supplied issue number.
 - Custom sections such as Reviewer Notes or Deploy Steps keep their position.
 - Anything outside PRFlow's body markers stays outside them.

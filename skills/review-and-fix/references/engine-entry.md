@@ -1,6 +1,6 @@
 # Reference: Engine Entry (shared by Step 1 and the Step 2.6 shadow)
 
-The `prflow:review-engine` agent, or on the inline arm the loop, executes this procedure for one engine entry. The dispatch prompt supplies the operands — `entry_kind` (`primary` or `shadow`), `iteration` `<N>`, `run_id` (`<run-id>`), `phase_range_max = 4.3`, `head_override`, `progress_surface`, `issue`, `pr`, `prior_diff_head`, `prior_findings` and `<loop-skill-dir>`, each `none` when absent. Root every artifact under this checkout's `.prflow/tmp/review/<slug>/<run-id>/`.
+The `prflow:review-engine` agent, or on the inline arm the loop, executes this procedure for one engine entry. The dispatch prompt supplies the operands — `entry_kind` (`primary` or `shadow`), `iteration` `<N>`, `run_id` (`<run-id>`), `phase_range_max = 4.3`, `head_override`, `progress_surface`, `issue`, `pr`, `prior_diff_head`, `prior_findings` and `<loop-skill-dir>`, each `none` when absent, and always `Repository` (`<repo-root>`). Root every artifact under this checkout's `.prflow/tmp/review/<slug>/<run-id>/`.
 
 ## Capability check (`fanned-out` and `unavailable` are the complete `dispatch_mode` set)
 
@@ -8,7 +8,7 @@ First: holding a delegation tool, follow the sections below with the Phase 3 ros
 
 ## Engine-directory resolution
 
-Resolve the repository root once with `git rev-parse --show-toplevel` (else the current directory), then `Read` `<candidate>/SKILL.md` for candidates 1 and 2 in one message, and for candidate 3 only when neither is selected:
+Take `<repo-root>` from the `Repository:` operand, then `Read` `<candidate>/SKILL.md` for candidates 1 and 2 in one message, and for candidate 3 only when neither is selected:
 
 1. `<repo-root>/.prflow/vendor/prflow/skills/review`
 2. `<repo-root>/.devflow/vendor/devflow/skills/review` (superseded, still accepted)
@@ -16,7 +16,7 @@ Resolve the repository root once with `git rev-parse --show-toplevel` (else the 
 
 Selection turns on resolution alone, in list order. A path the reader reports as non-existent is absent: advance. Any other answer that affirms the path exists — a permission denial on that path included — selects it over every later candidate. A refusal raised before the path was consulted, or an answer you cannot classify, selects nothing and advances. Report every candidate you advanced past and why.
 
-The selected engine is usable only once its completeness is established. A permission failure, reader error, oversize error or empty body on the selected candidate leaves completeness unestablished — never fall through to a later candidate. After a read that appears whole, issue one more bounded read starting at the line after the last one held: only the reader reporting the file shorter than that position, or returning nothing, establishes end-of-file; returned content (a blank line included) means the held read was truncated — append it and confirm again. A partial-view read with an `offset`/`limit` continuation is paged forward, then put through that same confirming read, which alone terminates the paging. A reader with no start position, a refused or erroring confirming read, a reply not attributable to the requested position, and a gap in the pages each leave completeness unestablished.
+The selected engine is usable only once its completeness is established. A permission failure, reader error, oversize error or empty body on the selected candidate leaves completeness unestablished — never fall through to a later candidate. A read that appears whole and whose last line is `<!-- END SKILL.md -->` is complete. After any other read that appears whole, issue one more bounded read starting at the line after the last one held: only the reader reporting the file shorter than that position, or returning nothing, establishes end-of-file; returned content (a blank line included) means the held read was truncated — append it and confirm again. A partial-view read with an `offset`/`limit` continuation is paged forward, then put through that same end-marker test or confirming read, which alone terminates the paging. A reader with no start position, a refused or erroring confirming read, a reply not attributable to the requested position, and a gap in the pages each leave completeness unestablished.
 
 - No candidate selected → fatal: report that no review engine was found, naming the candidates advanced past and `/prflow:init` as the remedy. Never paraphrase the phases or use another plugin-cache copy.
 - Completeness unestablished → stop at `engine-root: incomplete`, naming that `SKILL.md` path; review nothing. A dispatched engine returns this terminal instead of a `fanned-out` payload.
@@ -33,7 +33,7 @@ On the shadow entry, a reviewer whose dispatch errored, or whose return has no a
 
 ## Return-file field set
 
-Write this entry's `checklist-iter-<N>.json`, `verification-iter-<N>.json` and the per-item verifier files under `verdicts/iter-<N>/`, then the return file `engine-return-<entry>-iter-<N>.json` (`<entry>` is `step1` for a primary entry, else `shadow`). On `fanned-out` it carries `root_completeness: "established"`, `phase3_findings`, `phase3_dispatched`, `expected_reviewers`, `plan_eligible`, `plan_exclusions`, `phase3_failed_agents`, `diff_profile`, `cap_drops`, `acceptance_criteria` (Phase 0.4's reviewer-facing value, `""` when none resolved), `phase4_demoted`, `reject_drivers` and `criterion_exempt` (Phase 4.3's), `diff_produced_at_head`, the engine `verdict`, its complete Phase 4.1 `report`, and — whenever Phase 1+2 ran — the final `checklist`.
+Write this entry's `checklist-iter-<N>.json`, `verification-iter-<N>.json` and the per-item verifier files under `verdicts/iter-<N>/`, then the return file `engine-return-<entry>-iter-<N>.json` (`<entry>` is `step1` for a primary entry, else `shadow`). On `fanned-out` it carries `root_completeness: "established"`, `phase3_findings` (each element one finding: its `severity`, `description` and, when its reviewer signed it, its `defect_signature` object of `file`, `line_range` and `kind`, kept nested), `phase3_dispatched`, `expected_reviewers`, `plan_eligible`, `plan_exclusions`, `phase3_failed_agents`, `diff_profile`, `cap_drops`, `acceptance_criteria` (Phase 0.4's reviewer-facing value, `""` when none resolved), `phase4_demoted`, `reject_drivers` and `criterion_exempt` (Phase 4.3's), `diff_produced_at_head`, the engine `verdict`, its complete Phase 4.1 `report`, and — whenever Phase 1+2 ran — the final `checklist`.
 
 **Type only what you authored.** On `fanned-out`, the run directory's `verdict-body.md` holds the report Phase 4.1 produces (when 4.1 left it unwritten, write no return file); Write `engine-return-<entry>-iter-<N>.authored.json` holding every field above except `dispatch_mode`, `diff_produced_at_head`, `checklist`, `report` and, when Phase 0.4 resolved any criteria, `acceptance_criteria`, then run (portable anchor form on not-found):
 

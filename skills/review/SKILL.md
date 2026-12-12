@@ -106,3 +106,5 @@ Entry gate. Once any re-load above is done, every phase, on a shadow entry too, 
 | 4 | `phase-4-verdict.md` | always | verdict, report |
 | 4.5 | `phase-4-5-telemetry.md` | `$PHASE_RANGE_MAX` is absent or not `4.3` | run telemetry record; runs after 4.3, before 4.4 |
 | 4.4 | `phase-4-4-github-post.md` | standalone only, PR mode only (`$PR_NUMBER` is non-empty) | only `post-review-verdict.sh` posts a verdict; yours isn't one. `/prflow:review-and-fix` **skips 4.4** |
+
+<!-- END SKILL.md -->

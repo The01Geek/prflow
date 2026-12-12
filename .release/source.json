@@ -1,9 +1,9 @@
 {
   "exporter_policy_version": "1.0.0",
-  "payload_byte_count": 8233895,
-  "payload_file_count": 451,
-  "plugin_version": "2.68.0",
+  "payload_byte_count": 8303730,
+  "payload_file_count": 456,
+  "plugin_version": "2.69.0",
   "schema_version": 1,
-  "source_commit": "c3389059f98bc5019339b4dbb3857184be28f962",
-  "source_commit_time": "2026-12-03T06:28:11Z"
+  "source_commit": "5cda0426250fe56c10acdbe01f1399728a584d2f",
+  "source_commit_time": "2026-12-12T20:34:44Z"
 }

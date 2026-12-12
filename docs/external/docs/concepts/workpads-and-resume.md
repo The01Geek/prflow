@@ -71,7 +71,7 @@ The `Status` line carries a glyph and a status word. The glyph tells you the sha
 
 | Glyph | Meaning | Status words |
 | --- | --- | --- |
-| 🚀 | Running | `Setup`, `Discovering`, `Reproducing`, `Planning`, `Implementing`, `Reviewing`, `Documenting` |
+| 🚀 | Running | `Setup`, `Discovering`, `Reproducing`, `Planning`, `Implementing`, `Review & Fix` (which can show the review-and-fix iteration, such as `Review & Fix (iteration 2/5)`), `Documenting` |
 | 🎉 | Finished its configured lifecycle | `Complete` |
 | 👎 | Stopped and needs a person | `Blocked` |
 | 💥 | The run did not reach a normal end | `Failed` |

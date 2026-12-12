@@ -1256,7 +1256,9 @@
         },
         "diff_byte_cap": {
           "type": "integer",
-          "description": "Per-PR diff size ceiling (bytes) for the retrospective context bundle (lib/fetch-pr-context.sh). A PR whose embedded diff exceeds this \u2014 or whose diff can't be fetched \u2014 gets diff: null / diff_truncated: true and the analyst works from changed_files, reviews, and the issue instead. Generated/vendored file bodies (lockfiles, bundles, node_modules/vendor/dist/build) are elided before the cap is applied.",
+          "description": "Per-PR diff size ceiling for the retrospective context bundle (lib/fetch-pr-context.sh). A PR whose embedded diff exceeds this \u2014 or whose diff can't be fetched \u2014 gets diff: null / diff_truncated: true and the analyst works from changed_files, reviews, and the issue instead. Generated/vendored file bodies (lockfiles, bundles, node_modules/vendor/dist/build) are elided before the cap is applied. The same cap cuts human_postbot_diff.",
+          "minimum": 0,
+          "maximum": 999999999,
           "default": 204800
         },
         "watched_authors": {

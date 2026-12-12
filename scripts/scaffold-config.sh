@@ -460,6 +460,7 @@ else
     fi
   done <<'PE_SKILLS'
 spec|extend the generated issue body with links to your house tracker or test-case system
+story|add product questions or story-body sections your team expects in every user story
 docs|point the docs pass at extra documentation roots specific to your repo
 docs-bootstrap-external|describe your public docs-site structure so the external bootstrap matches it
 docs-bootstrap-internal|name the internal doc conventions and directory layout your team follows
@@ -467,8 +468,9 @@ docs-release-notes|match your release-notes house style; declare a `## Release c
 docs-sync-external|list which internal sections are confidential and must never reach external docs
 docs-sync-internal|flag the code areas whose internal docs your team keeps especially current
 docs-verify|name the topics whose internal docs your team treats as load-bearing
-implement|add repo-specific implementation constraints the orchestrator must honor, e.g. a `## Versioning policy` section naming the versioning artifact the issue-claim auditor and Phase 3 gate read
+implement|add repo-specific implementation constraints the orchestrator must honor, e.g. a `## Versioning policy` section naming the versioning artifact the issue-claim auditor and Phase 3 gate read. Implement refuses to complete when its completion command reports any skipped test, so scope that command in implement.md to report no skipped tests
 init|add post-scaffold setup steps unique to your repo
+optimize|name extra instruction files or memory stores the audit should cover
 pr-description|enforce your PR-description template sections and required labels
 fix|add house rules for how review feedback is evaluated, verified, and pushed back on
 requesting-code-review|tune what the internalized final-pass reviewer prioritizes for your codebase

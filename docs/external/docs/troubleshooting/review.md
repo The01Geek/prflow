@@ -165,7 +165,7 @@ On a local-tier run the engine is read from the vendored tree in your repository
 Check these in order:
 
 - **The engine file cannot be read.** Confirm the run can read the engine's `SKILL.md` — `.prflow/vendor/prflow/skills/review/SKILL.md` when your repository has a vendored tree, otherwise the copy inside the installed plugin. Fix file permissions, or re-run the installer with your current tag if the vendored copy is missing or incomplete — see [Cloud Updates](/docs/runs/cloud/updates).
-- **Your client cannot read a file in parts.** PRFlow confirms it reached the end of the engine file by reading past what it already holds. A client whose file reader does not accept a starting position cannot answer that question, so the run stops even when the file is intact. Run the workflow from a client whose file reader accepts a starting position.
+- **Your client cannot read a file in parts.** When the engine text it read does not end in the file's end-of-file marker (for example, a vendored copy from an older release, or a read cut short), PRFlow confirms it reached the end by reading past what it already holds. A client whose file reader does not accept a starting position cannot answer that question, so the run stops even when the file is intact. Run the workflow from a client whose file reader accepts a starting position.
 
 The shadow pass reads the engine the same way. When the condition occurs there, the run does not stop. It reports a coverage gap for that pass and continues.
 
