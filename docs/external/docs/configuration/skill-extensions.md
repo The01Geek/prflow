@@ -40,25 +40,27 @@ Every PRFlow command reads its own file. These are the commands documented on th
 | Command | File it reads |
 | --- | --- |
 | [`/prflow:spec`](/docs/workflows/spec) | `.prflow/skill-extensions/spec.md` |
+| `/prflow:story` | `.prflow/skill-extensions/story.md` |
 | [`/prflow:implement`](/docs/workflows/implement) | `.prflow/skill-extensions/implement.md` |
 | [`/prflow:review`](/docs/workflows/review) | `.prflow/skill-extensions/review.md` |
 | [`/prflow:review-and-fix`](/docs/workflows/review-and-fix) | `.prflow/skill-extensions/review-and-fix.md` and `.prflow/skill-extensions/fix.md` |
 | [`/prflow:pr-description`](/docs/workflows/pr-description) | `.prflow/skill-extensions/pr-description.md` |
 | [`/prflow:docs`](/docs/workflows/documentation) | `.prflow/skill-extensions/docs.md` |
 | [`/prflow:retrospective-weekly`](/docs/workflows/retrospective-weekly) | `.prflow/skill-extensions/retrospective-weekly.md` |
-| [`/prflow:init`](/docs/getting-started/initialization) | `.prflow/skill-extensions/init.md` |
+| [`/prflow:init`](/docs/getting-started/initialization) | `.prflow/skill-extensions/init.md`, and `.prflow/skill-extensions/optimize.md` for its project-memory check |
+| `/prflow:optimize` | `.prflow/skill-extensions/optimize.md`, and `.prflow/skill-extensions/help.md` for the setup checks it reuses from `/prflow:help` |
 
 `/prflow:review-and-fix` reads two files because its fix loop applies the code-review reception rules without running that command, so a rule you write once in `fix.md` reaches every fix pass. When the loop loaded `review-and-fix.md` with content and a fingerprint, the reviewer that checks each fix iteration's changes loads the file itself and applies it only when it loads a copy matching the loop's; otherwise it reports that check as not verified. Without that load the reviewer gets no extension, for example when the file is empty or [cannot be read](#when-the-file-cannot-be-read), or when your vendored PRFlow is too old to report the fingerprint, which the loop notes in its reflections.
 
 <Note>
-  The `fix` extension was renamed from an earlier name in a recent release. If you customized the extension under its previous name, it keeps applying across the upgrade: when `fix.md` is absent the loader reads your old file and prints a breadcrumb naming the exact file to rename to `fix.md`. Running [`/prflow:init`](/docs/getting-started/initialization) (and re-running the installer, which runs the same scaffolder) renames the file to `fix.md` for you. On a cloud run the base-branch materialization still finds the old file and warns. Renaming it yourself, or letting `init` do it, ends the transitional read-through. The [release notes](/release-notes) name the previous file.
+  The `fix` extension was renamed from an earlier name in a recent release. If you customized the extension under its previous name, it keeps applying across the upgrade: when `fix.md` is absent the loader reads your old file and prints a breadcrumb naming the exact file to rename to `fix.md`. Running [`/prflow:init`](/docs/getting-started/initialization) (and re-running the installer, which runs the same scaffolder) renames the file to `fix.md` for you. On a cloud run the base-branch materialization still finds the old file and warns. Renaming it yourself, or letting `init` do it, ends the transitional read-through. The [September 2026 release notes](/docs/reference/release-notes-archive-2026-09) name the previous file.
 </Note>
 
 The focused documentation commands read their own files under the same rule: `docs-sync-internal.md`, `docs-sync-external.md`, `docs-release-notes.md`, `docs-verify.md`, `docs-bootstrap-internal.md` and `docs-bootstrap-external.md`. The review engine reads `requesting-code-review.md` for its final-pass reviewer.
 
 ## How the Text Reaches the Run
 
-The command loads the file at the start of the run and appends its contents, word for word, to the end of its own instructions for that run only. Nothing is merged, summarized or rewritten.
+The command loads the file at the start of the run (`/prflow:init` loads `optimize.md` only at its project-memory check, for that check alone, and `/prflow:optimize` applies `help.md` only to the setup checks it reuses) and appends its contents, word for word, to the end of its own instructions for that run only. Nothing is merged, summarized or rewritten.
 
 Long commands reload the file when they enter a new phase, so your instructions stay in effect through a run that lasts an hour. `/prflow:implement` also checks the file again when it merges your base branch just before review, so an extension change merged meanwhile applies to the review. `/prflow:pr-description` is a single pass and loads it once.
 
@@ -99,6 +101,8 @@ For a cloud run, also grant the command you named. Installing a tool or naming i
 ```
 
 Expected result on the next `/prflow:implement` run: the workpad's `Skill extension resolved` line shows the extension loaded (see [Check That It Was Applied](#check-that-it-was-applied)), the run uses `make verify` as its verification command, opens the pull request with a "Rollback" section and refuses to edit a shipped migration, proposing a new migration file instead. See [Tool Permissions](/docs/configuration/tool-permissions) for the grant format.
+
+`/prflow:implement` refuses to complete a run when the verification command you name reports any skipped test, including skips that existed before the change. Scope the command so it reports none, for example by leaving out tests that need a service only CI provides.
 
 <Accordion title="Verify against a live service">
   If your repository has no test suite, or can only be checked against a live service such as a SQL database, name that check in `.prflow/skill-extensions/implement.md`. Without one, a run can stop Blocked at its final verification.

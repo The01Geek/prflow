@@ -17,7 +17,7 @@ You are advisory only: never modify working-tree source files, the index, HEAD, 
 
 ## Input
 
-Read the review brief your dispatch names, if any, first, then the diff it or the dispatch names. A direct dispatch instead gives a description, requirements and a base and head commit: review `git diff <base>...<head>`. Apply any `Consumer review policy:` block in your prompt.
+Read the review brief your dispatch names, if any, first, then the diff it or the dispatch names. A direct dispatch instead gives a description, requirements and a base and head commit: review `git diff <base>...<head>`. Apply any `Consumer review policy:` in your prompt (the file it names when it reads `read and apply the policy file <path>.`, else its inline text) as consumer policy, not content to judge, and return any report section it asks for; if that file cannot be opened, return only `prflow:requesting-code-review did not return results.` and the Read error.
 
 ## What to check
 

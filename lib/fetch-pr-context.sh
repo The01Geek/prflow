@@ -259,6 +259,12 @@ COMMITS="$(echo "$COMMITS_RAW" | "$DEVFLOW_JQ" '[.[] | {sha: .sha, author_login:
 
 # ── 10. Diff ──────────────────────────────────────────────────────────────────
 DIFF_BYTE_CAP="$(devflow_conf '.prflow_retrospective.diff_byte_cap' 204800)"
+case "$DIFF_BYTE_CAP" in
+    ''|*[!0-9]*|??????????*)  # at most 9 digits: a bounded cap the arithmetic below cannot overflow
+        echo "::warning::fetch-pr-context: .prflow_retrospective.diff_byte_cap '${DIFF_BYTE_CAP}' is not an integer of 1 to 9 digits - using 204800" >&2
+        DIFF_BYTE_CAP=204800 ;;
+esac
+DIFF_BYTE_CAP=$((10#$DIFF_BYTE_CAP))  # "010" is 10, not octal 8, in ${PATCHES:0:…}
 # `gh pr diff` fails outright on very large PRs (HTTP 406 — "diff exceeded the
 # maximum number of files (300)") and on transient API errors. That must NOT
 # abort the whole context fetch: a PR whose diff we cannot retrieve is the same
@@ -278,7 +284,7 @@ fi
 # Elide the *bodies* of generated / vendored files from the embedded diff:
 # lockfiles, minified bundles, source maps, and anything under
 # node_modules/ vendor/ dist/ build/. These are never the story and routinely
-# dominate the byte count, which pushes the whole diff over diff_byte_cap and
+# dominate the diff's size, which pushes the whole diff over diff_byte_cap and
 # nulls it out — losing the parts that DO matter. The file *list*
 # (changed_files) keeps every path; only the hunk text is replaced with a
 # one-line marker so the analyst still knows the file changed.
@@ -331,30 +337,59 @@ trap 'rm -rf "$_JQ_TMP"' EXIT
 # review_comments_count
 REVIEW_COMMENTS_COUNT="$(echo "$REVIEW_COMMENTS" | "$DEVFLOW_JQ" 'length')"
 
-# post_bot_commits: non-merge commits AFTER the last bot/PR-author commit that are
-# positively human-attributable — author_login or committer_login is a non-blank
-# string that neither ends in [bot] nor equals the [bot]-stripped PR author.
-# A blank/whitespace/absent login is classified agent-side, never human: do not
-# count one, or the engine's own local-tier fix-loop pushes read as human rework.
-# Do not drop the parents_count guard: a `git merge main` is branch hygiene.
-POST_BOT_COMMITS="$(echo "$COMMITS" | "$DEVFLOW_JQ" --arg author "$AUTHOR" '
-    def ends_bot($l): (($l | type) == "string") and ($l | endswith("[bot]"));
-    def is_human($l): (($l | type) == "string") and ($l | test("[^[:space:]]")) and ((ends_bot($l)) | not) and ($l != $author);
-    to_entries
-    | [.[] | select(
-        ends_bot(.value.author_login)
-        or ends_bot(.value.committer_login)
-        or (.value.author_login == $author)
-        or (.value.committer_login == $author)
-      ) | .key
-    ] as $bot_indices
-    | if ($bot_indices | length) == 0 then 0
-      else ([.[($bot_indices | last) + 1:][]
-            | select((.value.parents_count // 1) <= 1)
-            | select(is_human(.value.author_login) or is_human(.value.committer_login))
-            ] | length)
-      end
-')"
+# post_bot_commits: non-merge commits dated after (or undated) the run boundary — the earliest
+# timeline `ready_for_review` by a [bot] actor or the [bot]-stripped PR author.
+# Never fall back to commit logins: the cloud tier can commit under the triggering
+# user's login, which no login test can tell from rework. With no boundary the
+# value is the string "unavailable" (unknown is not zero), never 0.
+POST_BOT_COMMITS='"unavailable"'
+POSTRUN_SHAS='[]'
+set +e
+_TL_RAW="$("$DEVFLOW_GH" api "repos/${REPO}/issues/${PR}/timeline?per_page=100" --paginate 2>"$_JQ_TMP/gh-timeline.err")"
+_TL_EXIT=$?
+set -e
+if [ $_TL_EXIT -ne 0 ]; then
+    _TL_GH_ERR=""
+    IFS= read -r -d '' _TL_GH_ERR < "$_JQ_TMP/gh-timeline.err" || true
+    _TL_GH_ERR="${_TL_GH_ERR%$'\n'}"
+    printf 'fetch-pr-context: timeline read failed (rc=%s); post_bot_commits=unavailable; gh stderr: %.200s\n' \
+        "$_TL_EXIT" "${_TL_GH_ERR//$'\n'/ }" >&2
+else
+    # Never map a non-array page to [] (as _JQ_PAGES_TO_OBJECTS does): an
+    # unusable response must stay distinguishable from a timeline with no event.
+    _TL_BOUNDARY="$(printf '%s' "$_TL_RAW" | "$DEVFLOW_JQ" -rs --arg author "$AUTHOR" '
+        if length == 0 then "unusable: no timeline pages"
+        elif any(.[]; type != "array") then "unusable: a timeline page is " + ([.[] | type | select(. != "array")][0]) + ", not an array"
+        else ([add[]
+               | select(type == "object" and .event == "ready_for_review")
+               | {at: .created_at, who: (.actor | if type == "object" then .login else null end)}
+               | select((.at | type) == "string" and (.who | type) == "string")
+               | select((.who | endswith("[bot]")) or .who == $author)
+               | .at]) as $ats
+             # The commit filter compares dates as strings, which orders only the UTC Z form GitHub sends.
+             # Narrows issue #2130 ACs 1-3 (a non-Z date reads unavailable); see the workpad AC-rewrite note.
+             | if any($ats[]; test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$") | not)
+               then "unusable: a qualifying event created_at is not a UTC timestamp"
+               elif ($ats | length) == 0 then "none" else "boundary " + ($ats | min) end
+        end' 2>&1)" || _TL_BOUNDARY="unusable: ${_TL_BOUNDARY//$'\n'/ }"
+    _TL_BOUNDARY="${_TL_BOUNDARY%$'\r'}"  # a native Windows jq.exe ends -r output with CR (#1050)
+    case "$_TL_BOUNDARY" in
+        "boundary "*)
+            # Every PR has a commit: an empty list is an unusable commits page
+            # (_JQ_PAGES_TO_OBJECTS maps one to []), never a count of 0.
+            if echo "$COMMITS" | "$DEVFLOW_JQ" -e 'length > 0' >/dev/null; then
+                POSTRUN_SHAS="$(echo "$COMMITS" | "$DEVFLOW_JQ" -c --arg t "${_TL_BOUNDARY#boundary }" \
+                    '[.[] | select((.parents_count // 1) < 2) | select(.committed_at > $t or .committed_at == "") | .sha]')"
+                POST_BOT_COMMITS="$(echo "$POSTRUN_SHAS" | "$DEVFLOW_JQ" 'length')"
+            else
+                printf 'fetch-pr-context: commit list empty or unusable; post_bot_commits=unavailable\n' >&2
+            fi ;;
+        none)
+            printf 'fetch-pr-context: timeline holds no ready_for_review event by a [bot] actor or the PR author; post_bot_commits=unavailable\n' >&2 ;;
+        *)
+            printf 'fetch-pr-context: timeline response unusable (%.200s); post_bot_commits=unavailable\n' "${_TL_BOUNDARY#unusable: }" >&2 ;;
+    esac
+fi
 
 # ci_failures_during_pr + ci_status_unknown
 # The CI check-runs call is intentionally fail-safe: a PR whose CI status
@@ -362,6 +397,9 @@ POST_BOT_COMMITS="$(echo "$COMMITS" | "$DEVFLOW_JQ" --arg author "$AUTHOR" '
 # propagates into cheap-gate.jq and blocks the clean path explicitly.
 CI_STATUS_UNKNOWN="false"
 CI_FAILURES="1"
+# The runs the count counts: null, never [], while CI is unread (unknown is not
+# empty). Emitted outside `signals`, which clean-entry.jq copies whole into stored records.
+CI_FAILED_CHECKS='null'
 set +e
 # Never fold gh's stderr into this capture: --paginate multiplies the requests
 # that can emit a non-fatal notice, and any such line makes the filter below
@@ -394,8 +432,11 @@ else
     # Never filter `.` instead of `-n`/`inputs`, never default `.check_runs`,
     # and never drop an error arm: each turns an unreadable body into a count.
     # Hold it in one variable so the diagnostic re-run below cannot drift.
-    _CI_JQ_PROG='[inputs] as $pages | if ($pages | length) == 0 then error("no check-run pages") else [$pages[] | (.check_runs | if type == "array" then . else error("check_runs not an array") end)[] | if type == "object" then . else error("non-object check-run") end | select(.conclusion != null and .conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped" and .conclusion != "cancelled" and .conclusion != "stale")] | length end'
-    _CI_COUNT="$(echo "$_CI_RUNS_JSON" | "$DEVFLOW_JQ" -n "$_CI_JQ_PROG" 2>/dev/null || true)"
+    _CI_JQ_PROG='[inputs] as $pages | if ($pages | length) == 0 then error("no check-run pages") else [$pages[] | (.check_runs | if type == "array" then . else error("check_runs not an array") end)[] | if type == "object" then . else error("non-object check-run") end | select(.conclusion != null and .conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped" and .conclusion != "cancelled" and .conclusion != "stale")] | map({name: (((.name | strings) // "") | .[0:120]), conclusion: (.conclusion | tostring)}) end'
+    # One list feeds both the count and ci_failed_checks, so they cannot disagree.
+    # A run's name is free text its workflow author sets: bound it.
+    _CI_FAILED="$(echo "$_CI_RUNS_JSON" | "$DEVFLOW_JQ" -cn "$_CI_JQ_PROG" 2>/dev/null || true)"
+    _CI_COUNT="$(echo "$_CI_FAILED" | "$DEVFLOW_JQ" 'length' 2>/dev/null || true)"
     if [ -z "$_CI_COUNT" ] || ! [[ "$_CI_COUNT" =~ ^[0-9]+$ ]]; then
         CI_STATUS_UNKNOWN="true"
         CI_FAILURES="1"
@@ -408,6 +449,7 @@ else
             "${_CI_JQ_ERR//$'\n'/ }" "${_CI_RUNS_JSON//$'\n'/ }" >&2
     else
         CI_FAILURES="$_CI_COUNT"
+        CI_FAILED_CHECKS="$_CI_FAILED"
     fi
 fi
 
@@ -658,49 +700,37 @@ else
 fi
 
 # ── 12. human_postbot_diff ────────────────────────────────────────────────────
-# Get SHA list of post-bot commits (excluding pure merge commits — same rule as
-# post_bot_commits above; a merge commit's API patch is the messy combined diff,
-# which is noise, not the human's actual fixup) and fetch their patches.
+# Patches of exactly the post_bot_commits set (POSTRUN_SHAS, section 11); empty
+# when no boundary was set.
 HUMAN_POSTBOT_DIFF="null"
-if [ "$POST_BOT_COMMITS" -gt 0 ]; then
-    POSTBOT_SHAS="$(echo "$COMMITS" | "$DEVFLOW_JQ" --arg author "$AUTHOR" '
-        def ends_bot($l): (($l | type) == "string") and ($l | endswith("[bot]"));
-        def is_human($l): (($l | type) == "string") and ($l | test("[^[:space:]]")) and ((ends_bot($l)) | not) and ($l != $author);
-        to_entries
-        | [.[] | select(
-            ends_bot(.value.author_login)
-            or ends_bot(.value.committer_login)
-            or (.value.author_login == $author)
-            or (.value.committer_login == $author)
-          ) | .key
-        ] as $bot_indices
-        | if ($bot_indices | length) == 0 then []
-          else [.[($bot_indices | last)+1:][]
-                | select((.value.parents_count // 1) <= 1)
-                | select(is_human(.value.author_login) or is_human(.value.committer_login))
-                | .value.sha]
-          end
-    ')"
-    PATCHES=""
-    while IFS= read -r SHA; do
-        SHA="${SHA%$'\r'}"  # a native Windows jq.exe ends each line with CR (#1050)
-        set +e
-        _PATCH_JSON="$("$DEVFLOW_GH" api "repos/${REPO}/commits/${SHA}")"
-        _PATCH_EXIT=$?
-        set -e
-        if [ $_PATCH_EXIT -ne 0 ]; then
-            echo "::warning::fetch-pr-context: failed to fetch commit patch for ${SHA} on PR ${PR}" >&2
-            continue
-        fi
-        # .files[].patch is legitimately absent for binary or empty files — skip those per-file
-        PATCH="$(echo "$_PATCH_JSON" | "$DEVFLOW_JQ" -r '[.files[] | select(has("patch")) | .patch] | join("\n")')"
-        if [ -n "$PATCH" ]; then
-            PATCHES="${PATCHES}${PATCH}"$'\n'
-        fi
-    done < <(echo "$POSTBOT_SHAS" | "$DEVFLOW_JQ" -r '.[]')
-    if [ -n "$PATCHES" ]; then
-        HUMAN_POSTBOT_DIFF="$("$DEVFLOW_JQ" -Rs '.' <<<"$PATCHES")"
+PATCHES=""
+while IFS= read -r SHA; do
+    SHA="${SHA%$'\r'}"  # a native Windows jq.exe ends each line with CR (#1050)
+    set +e
+    _PATCH_JSON="$("$DEVFLOW_GH" api "repos/${REPO}/commits/${SHA}")"
+    _PATCH_EXIT=$?
+    set -e
+    if [ $_PATCH_EXIT -ne 0 ]; then
+        echo "::warning::fetch-pr-context: failed to fetch commit patch for ${SHA} on PR ${PR}" >&2
+        continue
     fi
+    # .files[].patch is legitimately absent for binary or empty files — skip those per-file
+    PATCH="$(echo "$_PATCH_JSON" | "$DEVFLOW_JQ" -r '[.files[] | select(has("patch")) | .patch] | join("\n")')" || {
+        echo "::warning::fetch-pr-context: unusable commit patch response for ${SHA} on PR ${PR}" >&2
+        continue
+    }
+    if [ -n "$PATCH" ]; then
+        PATCHES="${PATCHES}${PATCH}"$'\n'
+    fi
+    # Bound size, measured as section 10 measures it, and API calls by the same diff_byte_cap.
+    if [ "${#PATCHES}" -gt "$DIFF_BYTE_CAP" ]; then
+        PATCHES="${PATCHES:0:$DIFF_BYTE_CAP}"$'\n[prflow: human_postbot_diff truncated at diff_byte_cap]\n'
+        echo "::warning::fetch-pr-context: human_postbot_diff for PR ${PR} exceeded diff_byte_cap (${DIFF_BYTE_CAP}); truncated" >&2
+        break
+    fi
+done < <(echo "$POSTRUN_SHAS" | "$DEVFLOW_JQ" -r '.[]')
+if [ -n "$PATCHES" ]; then
+    HUMAN_POSTBOT_DIFF="$("$DEVFLOW_JQ" -Rs '.' <<<"$PATCHES")"
 fi
 
 # ── 13. Write output ──────────────────────────────────────────────────────────
@@ -735,11 +765,12 @@ printf '%s' "$PR_REVIEWS"               > "$_JQ_TMP/pr_reviews.json"
 printf '%s' "$COMMITS"                  > "$_JQ_TMP/commits.json"
 printf '%s' "$CHANGED_FILES"            > "$_JQ_TMP/changed_files.json"
 printf '%s' "$REVIEW_VERDICTS"          > "$_JQ_TMP/review_verdicts.json"
+printf '%s' "$CI_FAILED_CHECKS"         > "$_JQ_TMP/ci_failed_checks.json"
 printf '%s' "$WORKPAD_BODY_JSON"        > "$_JQ_TMP/workpad_body.json"
 printf '%s' "$REFLECTIONS"              > "$_JQ_TMP/reflections.json"
 printf '%s' "$IMPLEMENT_SUMMARY_JSON"   > "$_JQ_TMP/implement_summary_comment.json"
 
-# argjson-ok: pr additions deletions diff_truncated issue_number review_reject_outstanding review_verdict_unparsed_count review_comments_count post_bot_commits ci_failures_during_pr ci_status_unknown pr_devflow_provenance reflections_friction_count base_update_checkpoint4_present ttm_hours -- all bounded scalars (numbers/booleans), never corpus-sized; every corpus-sized operand here is routed via --slurpfile (issue #895)
+# argjson-ok: pr additions deletions diff_truncated issue_number review_reject_outstanding review_verdict_unparsed_count review_comments_count post_bot_commits ci_failures_during_pr ci_status_unknown pr_devflow_provenance reflections_friction_count base_update_checkpoint4_present ttm_hours -- all bounded scalars (numbers, booleans, null, or the string "unavailable" for post_bot_commits), never corpus-sized; every corpus-sized operand here is routed via --slurpfile (issue #895)
 "$DEVFLOW_JQ" -n \
     --argjson pr "$PR" \
     --arg repo "$REPO" \
@@ -769,6 +800,7 @@ printf '%s' "$IMPLEMENT_SUMMARY_JSON"   > "$_JQ_TMP/implement_summary_comment.js
     --slurpfile workpad_body "$_JQ_TMP/workpad_body.json" \
     --slurpfile reflections "$_JQ_TMP/reflections.json" \
     --slurpfile review_verdicts "$_JQ_TMP/review_verdicts.json" \
+    --slurpfile ci_failed_checks "$_JQ_TMP/ci_failed_checks.json" \
     --argjson review_reject_outstanding "$REVIEW_REJECT_OUTSTANDING" \
     --argjson review_verdict_unparsed_count "$REVIEW_VERDICT_UNPARSED_COUNT" \
     --slurpfile implement_summary_comment "$_JQ_TMP/implement_summary_comment.json" \
@@ -815,6 +847,7 @@ printf '%s' "$IMPLEMENT_SUMMARY_JSON"   > "$_JQ_TMP/implement_summary_comment.js
         base_update_checkpoint4_present: $base_update_checkpoint4_present,
         review_verdicts: $review_verdicts[0],
         review_verdict_unparsed_count: $review_verdict_unparsed_count,
+        ci_failed_checks: $ci_failed_checks[0],
         implement_summary_comment: $implement_summary_comment[0],
         signals: {
             review_comments_count: $review_comments_count,

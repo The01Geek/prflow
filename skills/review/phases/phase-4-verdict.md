@@ -111,8 +111,8 @@ cannot read, or a compliance file of neither shape or one item 4 keeps out, stay
 `## Code Review Findings` reads
 `assemble refused: <the last reason, else what it printed>; left out: <each file kept out, else none>`.
 
-Compose the report in this order; a section a prompt or reviewer extension asks for goes after
-`## Issue Compliance`. Keep every heading, `Coverage shortfall:` line and verdict-driving
+Compose the report in this order; a section a prompt extension asks for or the final pass returns for
+its consumer policy goes after `## Issue Compliance`. Keep every heading, `Coverage shortfall:` line and verdict-driving
 item at column 0 outside any `<details>` block; open each `<details>` block with a blank line after
 `<summary>` and before `</details>`, and inside one keep lines starting `</details>` indented and
 every code fence closed.

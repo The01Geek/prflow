@@ -606,10 +606,26 @@ def cmd_export_snapshot(args):
     sys.stdout.write(json.dumps(receipt) + "\n")
 
 
-def _is_recognized_status_word(word: str) -> bool:
-    """Recognize exact phase/terminal words, not _status_glyph's write-time prefixes."""
+# Whole-value match only: a text that merely begins with `Review & Fix` must stay unrecognized.
+_REVIEW_FIX_ITERATION_RE = re.compile(r'review & fix \(iteration [0-9]+/[0-9]+\)')
+
+
+def _status_key(word: str) -> str:
+    """Lower-case a status word for the vocabulary maps, folding the loop's iteration form onto `review & fix`."""
     s = word.strip().lower()
+    return 'review & fix' if _REVIEW_FIX_ITERATION_RE.fullmatch(s) else s
+
+
+def _is_recognized_status_word(word: str) -> bool:
+    """Recognize exact phase/terminal words after _status_key's fold, not _status_glyph's write-time prefixes."""
+    s = _status_key(word)
     return s in _STATUS_TO_PROGRESS_PHASE or s in ('blocked', 'failed', 'cancelled')
+
+
+def _recognized_status_vocabulary() -> str:
+    """Name every recognized status, for the read and write refusals."""
+    return ('/'.join([w.title() for w in _STATUS_TO_PROGRESS_PHASE] + ['Blocked', 'Failed', 'Cancelled'])
+            + ', or Review & Fix (iteration <N>/<M>)')
 
 
 def cmd_status(args):
@@ -644,13 +660,9 @@ def _recognized_status_word_or_exit1(body, cmd):
         )
         sys.exit(1)
     if not _is_recognized_status_word(word):
-        recognized = '/'.join(
-            [w.capitalize() for w in _STATUS_TO_PROGRESS_PHASE]
-            + ['Blocked', 'Failed', 'Cancelled']
-        )
         sys.stderr.write(
             f"workpad.py {cmd}: workpad Status word {word!r} is not a "
-            f"recognized status (expected one of {recognized}) — "
+            f"recognized status (expected one of {_recognized_status_vocabulary()}) — "
             "present-but-unreadable\n"
         )
         sys.exit(1)
@@ -2240,8 +2252,8 @@ def _status_class(glyph: str) -> str:
 _STATUS_LABEL_IMPLEMENTING = 'PRFlow:Implementing'
 _STATUS_LABEL_STUCK = 'PRFlow:Stuck'
 _STATUS_LABEL_COMPLETE = 'PRFlow:Complete'
-# Status CLASS → managed label. `interim` covers every in-progress word (all
-# seven, via `_status_class`'s default arm) — not visible from the map below.
+# Status CLASS → managed label. `interim` covers every recognized in-progress
+# status (via `_status_class`'s default arm) — not visible from the map below.
 _STATUS_CLASS_TO_LABEL = {
     'interim': _STATUS_LABEL_IMPLEMENTING,
     'blocked': _STATUS_LABEL_STUCK,
@@ -2287,7 +2299,7 @@ if not set(_BACKSTOP_EXCLUDED_PHASES) <= set(_PROGRESS_PHASES):
         'workpad: _BACKSTOP_EXCLUDED_PHASES names a phase not in _PROGRESS_PHASES: '
         f'{set(_BACKSTOP_EXCLUDED_PHASES) - set(_PROGRESS_PHASES)}')
 
-# Maps a workpad Status word (glyph-stripped, lowercased) to the ## Progress
+# Maps a workpad Status word (glyph-stripped, through `_status_key`) to the ## Progress
 # top-level phase its notes nest under. Several in-progress statuses share one
 # phase (Discovering/Reproducing/Planning/Implementing → Implement). A status
 # absent from this map (Blocked) nests under the most recent *ticked* phase —
@@ -2301,6 +2313,7 @@ _STATUS_TO_PROGRESS_PHASE = {
     'planning': 'Implement',
     'implementing': 'Implement',
     'reviewing': 'Review',
+    'review & fix': 'Review',
     'documenting': 'Documentation',
     'complete': 'PR marked ready',
 }
@@ -2340,8 +2353,7 @@ def _progress_phase_for_status(progress_content: str, status: str | None) -> str
             rows.append((m.group(2), m.group(1).lower() == 'x'))
     if not rows:
         return None
-    key = _strip_status_glyph(status or '').strip().lower()
-    mapped = _STATUS_TO_PROGRESS_PHASE.get(key)
+    mapped = _STATUS_TO_PROGRESS_PHASE.get(_status_key(_strip_status_glyph(status or '')))
     if mapped:
         for text, _ in rows:
             if mapped.lower() in text.lower():
@@ -7433,6 +7445,11 @@ def _apply_mutations(body: str, args, failed_ticks) -> str:
     # Front-matter mutations.
     if args.status:
         clean = _strip_status_glyph(args.status)
+        # A text the reads do not recognize, stored here, would make `status` and `intake-triage` exit 1.
+        if not _is_recognized_status_word(clean):
+            raise _UpdateError(
+                f'--status {clean.strip()!r} is not a recognized status '
+                f'(expected one of {_recognized_status_vocabulary()})')
         glyph = _status_glyph(clean)
         body, n = _STATUS_RE.subn(f'**Status:** {glyph} {clean}', body, count=1)
         if n == 0:
@@ -8285,7 +8302,8 @@ def _build_parser():
                'the same call must pair one-to-one.',
     )
     u.add_argument('issue', type=int)
-    u.add_argument('--status', help='Replace the Status line value. A canonical '
+    u.add_argument('--status', help='Replace the Status line value; a text the '
+                   'status command does not recognize is refused. A canonical '
                    'glyph (🚀 running / 🎉 Complete / 👎 Blocked / 💥 Failed / '
                    '🛑 Cancelled) is derived from the status word and prepended '
                    'automatically.')

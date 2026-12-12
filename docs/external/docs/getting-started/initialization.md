@@ -28,7 +28,7 @@ The skill runs a scaffolder and then a dependency preflight, and relays their ou
 ```
 devflow-scaffold: scaffolded /path/to/repo/.prflow/config.json — every value has a working default; edit it only to customize
 devflow-scaffold: wrote /path/to/repo/.prflow/.gitignore (ignores ephemeral .prflow/tmp/ scratch and the .prflow/learnings/ working copy)
-devflow-scaffold: created/backfilled 18 prompt-extension example(s) in /path/to/repo/.prflow/skill-extensions/ (rename <skill>.md.example to <skill>.md to activate)
+devflow-scaffold: created/backfilled 22 prompt-extension example(s) in /path/to/repo/.prflow/skill-extensions/ (rename <skill>.md.example to <skill>.md to activate)
 devflow preflight: all dependencies present.
 ```
 
@@ -106,7 +106,7 @@ Nothing here is committed for you. Initialization creates no Git commit on any p
 <Accordion title="Other checks">
   - Runs the dependency preflight for Git, a runnable GitHub CLI, `jq`, Python 3.11 or newer and PyYAML. Authentication is a separate `gh auth status` check.
   - Creates the reserved `PRFlow` GitHub label, on a best-effort basis.
-  - Looks for shared project-memory files such as `CLAUDE.md` and reports suggestions. It never edits them.
+  - Looks for shared project-memory files such as `CLAUDE.md` (at the repository root or in `.claude/`) and reports suggestions. The check never edits them. This is the same check `/prflow:optimize` runs as part of its wider audit.
 </Accordion>
 
 <Warning>

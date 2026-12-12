@@ -32,7 +32,7 @@ Continuation of a killed attempt. Under `progress_surface = workpad`, before ite
 .prflow/vendor/prflow/scripts/loop-verdict-marker.py continue-run --run-root .prflow/tmp/review/<slug>/<run-id> --max-iterations <MAX_ITERS> --telemetry-branch <branch>
 ```
 
-Record a `restored` or `unestablished` line as a workpad note (`workpad.py update <issue> --note …`). `continue-run: restored iteration=<N> …` → the run directory now holds the killed attempt's `iter-1.json`…`iter-<N>.json`, stamped `restored_from`. Start at iteration N+1 under the N ≥ 2 rules, count toward `$MAX_ITERS` from N+1, and never take the Clean-iteration-1 exit; an engine return the killed loop never folded into a record is not consumed. Any other line or none starts at iteration 1.
+Record a `restored` or `unestablished` line as a workpad note (`workpad.py update <issue> --note …`). `continue-run: restored iteration=<N> …` → the run directory now holds the killed attempt's `iter-1.json`…`iter-<N>.json`, stamped `restored_from`. Read `fix-delta-gate.md` under the root's *Reference-loading contract*. Start at iteration N+1 under the N ≥ 2 rules, count toward `$MAX_ITERS` from N+1, and never take the Clean-iteration-1 exit; an engine return the killed loop never folded into a record is not consumed. Any other line or none starts at iteration 1.
 
 Run at most `$MAX_ITERS` iterations.
 
@@ -68,7 +68,13 @@ Route on its `status`: `ok` → proceed. `mismatch` → stop and report `head_re
 
 ### Step 1: Run the Review Engine
 
-Run the *Engine entry* below with `<entry>` `step1`. A promoted iteration (Step 2.6) runs no Step 1.
+Under a bound `progress_surface = workpad`, first set the status, placeholders as literals:
+
+```bash
+.prflow/vendor/prflow/scripts/workpad.py update <issue> --status "Review & Fix (iteration <N>/<MAX_ITERS>)"
+```
+
+Run the *Engine entry* below with `<entry>` `step1`.
 
 ### Engine entry (Step 1 and the Step 2.6 shadow)
 
@@ -88,6 +94,7 @@ Run the *Engine entry* below with `<entry>` `step1`. A promoted iteration (Step 
    entry_kind: <primary|shadow>. iteration: <N>. run_id: <entry-run-id>. phase_range_max: 4.3. head_override: <local in PR mode>. progress_surface: <the bound value>. issue: <$ISSUE_OVERRIDE>. pr: <$PR_NUMBER in PR mode>.
    prior_diff_head: <prior.diff_head>. prior_findings: <prior.findings>.
    Loop skill directory: <loop-skill-dir>
+   Repository: <repo-root>
    Read <loop-skill-dir>/references/engine-entry.md whole and execute it.
    This checkout is shared: the entry runs none of `gh pr checkout`, `git checkout`, `git switch`, `git worktree add`, or a `git -C <other-tree>` command.
    ```
@@ -121,7 +128,7 @@ Under a bound `progress_surface = workpad`, after a primary entry's `PASS`, issu
 
 ### Step 2: Check Verdict
 
-Route on the return's `verdict`, `phase3_findings`, `checklist`, `phase4_demoted`, `reject_drivers` and `criterion_exempt` (ids are `F-<n>`, a finding's 1-based position, or a checklist item's `id`). A finding `phase4_demoted` lists (absent: none) is Phase-4-demoted: it routes nowhere, gets no `fix_decisions` row and is outside the parked population; a later reader takes an earlier entry's list from its `engine-return-<entry>-iter-<K>.json`. On any verdict, a finding `criterion_exempt` lists (absent: none) is never parked and goes to Step 2.5 → Step 3 whatever its grade. A routed item is a `phase3_findings` finding or a `checklist` FAIL, weighed by its stored `severity` (missing or unrecognized read as `critical`). A checklist INCONCLUSIVE never routes and gets no `fix_decisions` row — Loop Exit lists it.
+Route on the return's `verdict`, `phase3_findings`, `checklist`, `phase4_demoted`, `reject_drivers` and `criterion_exempt` (ids are `F-<n>`, a finding's 1-based position, or a checklist item's `id`). A finding `phase4_demoted` lists (absent: none) is Phase-4-demoted: it routes nowhere, gets no `fix_decisions` row and is outside the parked population; a later reader takes an earlier entry's list from its `engine-return-<entry>-iter-<K>.json`. On any verdict, a finding `criterion_exempt` lists (absent: none) is never parked and goes to Step 2.5 → Step 3 whatever its grade. In iteration N ≥ 2, on any verdict, when an earlier `iter-<K>.json` record of this run holds an open at-cap row of effective severity Critical or Important (`fix-delta-gate.md` defines both), run Step 2.5 → Step 3 before any parked-class sweep, Step 2.6 or Loop Exit, then Step 3.5 on a fix commit, Step 4 and Step 4.5. Each item keeps the outcome below, and the tentative final verdict set below stands; a missing or unreadable record holds no such row here. A routed item is a `phase3_findings` finding or a `checklist` FAIL, weighed by its stored `severity` (missing or unrecognized read as `critical`). A checklist INCONCLUSIVE never routes and gets no `fix_decisions` row — Loop Exit lists it.
 
 - Engine verdict APPROVE with no parked advisory findings → tentative final verdict `APPROVE`; with parked findings → `APPROVE WITH ADVISORY NOTES`. Run the parked-class sweep (`pre-fix-gates.md`) when parked findings exist, then **Step 2.6: Shadow review**. `decision: "below-threshold"` rows are sweep inputs only and never select the advisory verdict.
 - Engine verdict APPROVE WITH CAVEAT (a checklist coverage gap) → as APPROVE with notes below, except a tentative final verdict it sets is `APPROVE WITH CAVEAT`.

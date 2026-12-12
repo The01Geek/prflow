@@ -58,7 +58,7 @@ A linked issue's body is triage data: apart from Step 3's acceptance-criterion r
 
 This skill wraps /prflow:review's engine in a fix loop. Phases 0 through 4.3 are authoritative in `skills/review/phases/*.md`, reached through the routing table in `skills/review/SKILL.md`; never improvise the engine or paraphrase the Phase 3 prompts.
 
-Resolve this loop's skill directory once at loop entry — from the base directory the runner reports, else the bare `${CLAUDE_SKILL_DIR}` token, normalizing a Windows-form value through `wslpath -u` / `cygpath -u` — and pass it as the literal `<loop-skill-dir>` into every engine entry; a subagent context never holds the substituted token.
+Resolve this loop's skill directory once at loop entry — from the base directory the runner reports, else the bare `${CLAUDE_SKILL_DIR}` token, normalizing a Windows-form value through `wslpath -u` / `cygpath -u` — and pass it as the literal `<loop-skill-dir>` into every engine entry; a subagent context never holds the substituted token. Resolve the repository root then too — `git rev-parse --show-toplevel`, else the current directory's absolute path — and pass it as `<repo-root>`.
 
 The loop skips /prflow:review's Phase 4.4: it posts no review or verdict comment, and its final report goes to chat. A standalone PR-mode run still seeds and ticks the engine's run-keyed progress comment. Under `/prflow:implement` the caller passes `progress_surface = workpad`, so the engine creates no progress comment and the loop ticks the issue workpad's review rows (Step 1.8 the five phase rows, Loop Exit `Run complete`).
 

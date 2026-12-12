@@ -1,7 +1,7 @@
 <!-- prflow:review-fix-worker-ref file=skills/implement/references/phase-3-3-docs-pass.md start -->
 # Phase 3.3 documentation pass — worker-owned
 
-Run this pass on every dispatch. The workpad status stays `Reviewing`. *Child selection* below decides which child runs.
+Run this pass on every dispatch. It writes no workpad status except `Blocked` on a stop below. *Child selection* below decides which child runs.
 
 Two-rung rule. Where a fence gives a bundled helper's vendored literal, emit it first; on a reading that says it did not *run* — `command not found`, `No such file`, `Permission denied`, rc 126 or rc 127 — re-invoke it through the portable anchor.
 

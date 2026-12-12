@@ -1007,17 +1007,20 @@ def _branch_setup_checkout_stop(
     *, branch: str, diagnostic: str, arm: str, base: str,
     selected_pr: object | None = None,
 ) -> int:
-    conflict = diagnostic == WORKTREE_LIVE
+    live = diagnostic == WORKTREE_LIVE
+    # Recoverable only with no PR selected: the agent's recovery fork would open a
+    # second PR beside the selected one.
+    recoverable = live and selected_pr is None
     _branch_setup_record(
         outcome="stop",
-        stop_kind=WORKTREE_LIVE if conflict else "resume-precheck-checkout-did-not-land",
-        arm="harness-worktree-switch" if conflict else arm,
+        stop_kind=WORKTREE_LIVE if recoverable else "resume-precheck-checkout-did-not-land",
+        arm="harness-worktree-switch" if recoverable else arm,
         base=base,
         branch=branch or "n/a",
         freshness="n/a",
         verdict_b="not-run",
         selected_pr=selected_pr,
-        worktree_path=_worktree_path(branch) if conflict else None,
+        worktree_path=_worktree_path(branch) if live else None,
         reason=diagnostic,
     )
     return BLOCKED_EXIT
@@ -1302,7 +1305,7 @@ def branch_setup(args: argparse.Namespace) -> int:
                 diagnostic=diagnostic,
                 arm=arm,
                 base=args.base,
-                selected_pr=selected.get("number", "n/a"),
+                selected_pr=selected.get("number") or "n/a",
             )
     else:
         land = False

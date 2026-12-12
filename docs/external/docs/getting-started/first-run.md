@@ -54,7 +54,7 @@ Confirm all of the following:
     ```markdown
     # PRFlow Workpad
 
-    **Status:** 🚀 Reviewing
+    **Status:** 🚀 Review & Fix
     **Branch:** `issue-123-add-an-option-to-retain-completed-run-logs-for-30`
     **Run:** _(local run)_
     **PR:** https://github.com/your-org/your-repo/pull/456
@@ -107,7 +107,7 @@ Every status word carries a glyph, so you can tell the state of a run at a glanc
 
 | **Glyph** | **Meaning** | **Status Words** |
 | --- | --- | --- |
-| 🚀 | Running | Setup, Discovering, Reproducing, Planning, Implementing, Reviewing, Documenting |
+| 🚀 | Running | Setup, Discovering, Reproducing, Planning, Implementing, Review & Fix (which can show the review-and-fix iteration, such as Review & Fix (iteration 2/5)), Documenting |
 | 🎉 | Finished | Complete |
 | 👎 | Stopped and waiting for you | Blocked |
 | 💥 | A cloud run died | Failed |

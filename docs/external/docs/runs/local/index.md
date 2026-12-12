@@ -62,7 +62,7 @@ Repository initialization with `/prflow:init` is recommended so you can customiz
     Approve each tool request as it happens instead of granting a standing allowlist.
   </Card>
   <Card title="Local-Only Workflows" icon="wrench">
-    Create issues, initialize configuration, update documentation and run the weekly retrospective. None of these has a cloud trigger.
+    Create issues, record a product manager's user story, initialize configuration, audit the configuration that steers PRFlow runs, update documentation and run the weekly retrospective.
   </Card>
   <Card title="A Trusted Environment" icon="laptop">
     Use services, credentials and development tools that are already set up on your workstation.

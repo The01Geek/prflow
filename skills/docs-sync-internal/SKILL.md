@@ -229,8 +229,6 @@ A doc update copied from issue or plan prose inherits every contradiction betwee
 - No volatile anchors — do not write hard-coded line numbers (`lines 130–149`, `:765-771`) or exact occurrence counts that have no structural meaning; they rot on the next unrelated edit. Reference the symbol name, the function, or the section instead. If a number genuinely matters (a table count, an enum size), keep it but treat it as something Step 5 must re-verify on every future pass.
 - No duplicated blocks — re-read the final diff hunk; a copy-paste while restructuring a section frequently leaves a stale strikethrough/old paragraph alongside the new one.
 
-On each page whose claims this step verified, set or refresh a freshness marker near the top: `<!-- verified-against: <short commit sha> <YYYY-MM-DD> -->` — it tells the next reader (and the next run of this skill) when the page was last checked against the tree, which "recently edited" alone cannot.
-
 In the Step 3 analysis output, add a short "Claims verified" list: each non-trivial factual assertion you added/changed, and the command or file read that confirmed it. An assertion you could not verify must be removed or rewritten until you can — never shipped on faith.
 
 ---
@@ -250,7 +248,7 @@ Before completing, verify you have:
 - [ ] Actually edited documentation files so every owning page describes current behavior
 - [ ] Ran the pinned-path guard before any rename/move/delete, and flagged any touched page over the size ceiling
 - [ ] Verified documentation updates are proportional to code change scope
-- [ ] **Performed Step 5: re-opened the source for every factual claim added/changed (file paths, symbol names, counts, enumerations, universal claims, "remaining" lists, described behavior), corrected any mismatch, propagated corrected counts everywhere they appear, removed hard-coded line numbers, checked for duplicated blocks, and set the `verified-against` marker on verified pages**
+- [ ] **Performed Step 5: re-opened the source for every factual claim added/changed (file paths, symbol names, counts, enumerations, universal claims, "remaining" lists, described behavior), corrected any mismatch, propagated corrected counts everywhere they appear, removed hard-coded line numbers, and checked for duplicated blocks**
 - [ ] Updated `index.md` and `glossary.md` in the same pass where the Structure Contract required it
 - [ ] Stayed within `[[INTERNAL_DOC_LOCATION]]` boundaries
 

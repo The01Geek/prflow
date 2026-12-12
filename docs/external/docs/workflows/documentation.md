@@ -32,7 +32,7 @@ PRFlow has seven documentation commands. One is a router that runs three of the 
     ```
   </Step>
   <Step title="Watch three steps run in order">
-    Internal developer docs first, then external docs aligned against them, then release notes. Steps one and two are each switched on or off by configuration; step three is always evaluated and does nothing when your repository has no release-notes artifacts.
+    Internal developer docs first, then external docs aligned against them and checked against the code, then release notes. Steps one and two are each switched on or off by configuration; step three is always evaluated and does nothing when your repository has no release-notes artifacts.
   </Step>
   <Step title="Read the final summary and commit yourself">
     `/prflow:docs` does not commit. That is left to you, or to the [implement](/docs/workflows/implement) run that called it.
@@ -72,7 +72,7 @@ The locations themselves come from `docs.internal` (default `docs/internal/`) an
 `/prflow:docs-bootstrap-external` generates public documentation from your internal documentation. If the internal location is empty or absent, it stops and tells you to run `/prflow:docs-bootstrap-internal` first.
 
 <Note>
-  This refusal is deliberate. Without an internal source of truth, generated public guidance would be invented rather than derived, and a confidently wrong public doc is worse than a missing one.
+  This refusal is deliberate. Without internal docs to start from, generated public guidance would be invented rather than derived, and a confidently wrong public doc is worse than a missing one.
 </Note>
 
 ## Verify One Topic Without Changing Files

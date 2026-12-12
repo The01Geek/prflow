@@ -28,7 +28,7 @@ If the invocation fails because the helper path does not exist (`No such file`, 
 
 ## Preflight
 
-External docs are generated **from** the internal docs. If `[[INTERNAL_DOC_LOCATION]]` is empty or absent, there is nothing to generate from — **stop** and report that internal documentation should be created first (run `/prflow:docs-bootstrap-internal`). Do not fabricate external docs without an internal source of truth.
+External docs are generated **from** the internal docs. If `[[INTERNAL_DOC_LOCATION]]` is empty or absent, there is nothing to generate from — **stop** and report that internal documentation should be created first (run `/prflow:docs-bootstrap-internal`). Do not fabricate external docs without internal docs to start from.
 
 ## Objective
 You are an AI Documentation Generation Agent for code repositories.
@@ -80,8 +80,8 @@ Never create, rewrite, or delete: the release-notes/changelog files (owned by th
 ## Inputs
 
 ### 1. Internal Technical Documentation (`[[INTERNAL_DOC_LOCATION]]`)
-- Contains true implementation details (APIs, code, configuration, workflows)
-- Considered the source of truth for system behavior
+- Describes implementation details (APIs, code, configuration, workflows)
+- A lead to system behavior, checked against the code in Step 7
 - Organized in subdirectories by topic/module
 - Written in Markdown format
 - May include:
@@ -94,7 +94,7 @@ Never create, rewrite, or delete: the release-notes/changelog files (owned by th
 
 ### 2. External (Customer-Facing) Documentation (`[[EXTERNAL_DOC_LOCATION]]`)
 - Public documentation for users
-- Must be clear, correct, and aligned with internal documentation
+- Must be clear and correct about what the code does
 - Avoids internal jargon or sensitive information
 - Simplified and abstracted for end-user audiences
 - Focuses on how to use the system, not how it's built
@@ -195,7 +195,7 @@ The customer-facing style mechanics — Tone and Voice, AP style, the Oxford-com
 
 ## Quality Standards
 
-- Accuracy: All external documentation must align with internal truth
+- Accuracy: Every claim matches what the code does (Step 7)
 - Clarity: Use simple, clear language appropriate for users; avoid jargon
 - Completeness: Cover all necessary user-facing aspects of the system
 - Security: Never expose confidential or proprietary information
@@ -253,12 +253,13 @@ Step 6: Organize and Structure
 - Register every page in the navigation manifest, where one exists (see Documentation Structure)
 
 Step 7: Verify Every User-Visible Claim Against the Codebase
-⚠️ MANDATORY — internal docs are a lagging source of truth, so a claim copied from them can ship an error the reader cannot detect. Before finishing, re-open the implementation and confirm each user-visible claim you wrote:
+⚠️ MANDATORY — the code decides what is true; the internal docs are a lead to check against it. Before finishing, re-open the implementation and confirm each user-visible sentence you wrote that states what the product or code does:
 - Commands, flags, and their spellings — confirm each exists in the code exactly as written
 - Configuration keys, defaults, settings names, and file paths — confirm against the schema or the reader the code actually uses
 - Described behavior and every example — confirm they match the shipped implementation, and that each example's expected output is what the command produces
+- Scope — confirm each sentence is true at the scope it states, as rule 8 of the shared writing standard defines it, universal sentences ("every", "never", "does not") and stated effects included
 - Cross-references — confirm every link resolves
-A claim you cannot back with a code reading is hedged or removed — never shipped on faith. Keep a "Claims verified" list for the Step 8 summary: each non-trivial claim and the file read or command that confirmed it.
+A claim you cannot confirm from the code is never hedged: narrow it, as rule 8 allows or by replacing a value the code does not hold with what the code does confirm (for example, that the value is configured), until what remains is confirmed, or remove it. Keep a "Claims verified" list for the Step 8 summary: each non-trivial claim and the file read or command that confirmed it, then, under the label "Narrowed or removed", each claim you narrowed or removed.
 
 Step 8: Provide Summary
 Provide comprehensive summary of work completed, including:
@@ -279,7 +280,7 @@ Do not commit the changes. Leave committing to the caller.
 | Mirror the internal docs one-to-one | Produces a developer-shaped manual by subsystem | Organize by user task |
 | Skip the navigation manifest | The page never appears on the published site | Register every page in the same change |
 | Ship a procedure with no example | The reader cannot execute a description | Worked example with expected output on every procedure page |
-| Copy claims from internal docs unverified | Internal docs lag the code; the reader cannot detect the error | Verify every command, key, and path against the implementation |
+| Copy claims from internal docs unverified | Internal docs lag the code; the reader cannot detect the error | Verify every claim against the implementation at the scope it states (Step 7) |
 | Create stub pages to raise coverage | Thin pages add noise, not value | 5-15 thorough pages over 50 stubs |
 | Rebuild the release-notes or landing page | Those files are owned elsewhere | Leave protected files untouched |
 

@@ -196,7 +196,7 @@ If `clean == false`:
 
 First run the mechanical pre-dispatch disposition. This decides —
 with no LLM dispatch — whether the non-clean bundle warrants Stage A analysis
-or is a mechanical skip (a foreign, non-PRFlow PR whose only non-clean signal is a
+or is a mechanical skip (a foreign, non-PRFlow PR whose gate reason is a
 missing workpad audit trail):
 
 ```bash
@@ -206,9 +206,7 @@ DISP=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports i
 `DISP` is `{"disposition": "skip"|"dispatch", "reason": "<string>"}`. It returns
 `skip` exactly when the gate reason is a workpad reason, the status is a
 sentinel (`Absent`/`NoIssue`), and `pr_devflow_provenance` is `false` — otherwise
-`dispatch`. So a bundle non-clean on any non-workpad signal (outstanding
-REJECT, an unreadable review-verdict signal, CI failures, post-bot commits,
-review comments) is always dispatched.
+`dispatch`.
 
 If `disposition == "skip"` (the mechanical no-provenance skip): this is a
 permanently-terminal skip. Append a marker entry to the store and write a

@@ -6,7 +6,7 @@ Output: `Phase 3/4: Review & Fix — creating PR and running review...`
 
 Writing standard. Before composing this phase's first `--reflection` bullet, read the shared writing standard and follow it.
 
-`workpad.py update $ISSUE_NUMBER --status Reviewing`.
+`workpad.py update $ISSUE_NUMBER --status "Review & Fix"`.
 
 ### 3.0 Changed-file lint (advisory)
 

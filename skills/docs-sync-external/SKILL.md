@@ -36,7 +36,7 @@ Proportionality: size the documentation update to the change's user-visible impa
 ## Preflight
 
 Check the documentation trees before doing anything:
-- If `[[INTERNAL_DOC_LOCATION]]` is empty or absent, there is no source of truth to align from — stop and report that internal docs should be created first (run `/prflow:docs-bootstrap-internal` or `/prflow:docs-sync-internal`).
+- If `[[INTERNAL_DOC_LOCATION]]` is empty or absent, there are no internal docs to start from — stop and report that internal docs should be created first (run `/prflow:docs-bootstrap-internal` or `/prflow:docs-sync-internal`).
 - If `[[EXTERNAL_DOC_LOCATION]]` is empty or absent, this is a first-time bootstrap, not an alignment — defer to `/prflow:docs-bootstrap-external` rather than aligning against nothing.
 
 ## Execution Model
@@ -75,7 +75,7 @@ Before creating new docs, always search for existing content:
 3. If a topic exists, update it rather than creating a duplicate
 
 Categorize findings as:
-- ✅ Aligned — External matches internal truth
+- ✅ Aligned — External matches what the code does
 - ⚠️ Outdated — External references old or deprecated details
 - ❌ Missing — Important internal information absent externally
 - 🔒 Internal-only — Confidential information that must not appear externally
@@ -131,7 +131,7 @@ Use the naming convention: `{short-descriptive-name}.md` with concise, hyphenate
 ---
 
 ## Quality Standards
-- Accuracy: External docs must align with internal source of truth
+- Accuracy: Every claim matches what the code does (Step 4)
 - Clarity: Simple, clear language; avoid jargon
 - Completeness: Cover all necessary user-facing aspects
 - Security: Never expose confidential information
@@ -155,12 +155,13 @@ Step 3: Create/Update Files
 - Register every added/moved/deleted page in the navigation manifest (Task 3)
 
 Step 4: Verify Every User-Visible Claim Against the Code
-⚠️ MANDATORY — internal docs are a lagging source of truth, so a claim copied from them can ship an error two hops from the code. Before finishing, verify each user-visible claim you wrote against the implementation itself:
+⚠️ MANDATORY — the code decides what is true; the internal docs, the issue and the plan are leads to check against it. Write each claim from the code, never from the issue body or the plan. Before finishing, verify each user-visible sentence you wrote that states what the product or code does against the implementation itself:
 - Commands, flags, and their spellings — confirm each exists in the code exactly as written
 - Configuration keys, defaults, and file paths — confirm against the schema or the reader the code actually uses
 - Described behavior and examples — confirm they match the shipped implementation, and that every example's expected output is what the command produces
+- Scope — confirm each sentence is true at the scope it states, as rule 8 of the shared writing standard defines it, universal sentences ("every", "never", "does not") and stated effects included
 - Cross-references — confirm every link you wrote resolves (Task 3)
-A claim you cannot back with a code reading is hedged ("as of this release") or removed — never shipped on faith. Record a short "Claims verified" list in the Status Summary: each claim and the file read or command that confirmed it.
+A claim you cannot confirm from the code is never hedged: narrow it, as rule 8 allows or by replacing a value the code does not hold with what the code does confirm (for example, that the value is configured), until what remains is confirmed, or remove it. Record a short "Claims verified" list in the Status Summary: each claim and the file read or command that confirmed it, then, under the label "Narrowed or removed", each claim you narrowed or removed.
 
 Only edit user-facing files in `[[EXTERNAL_DOC_LOCATION]]` and its subdirectories.
 
@@ -174,7 +175,7 @@ Before completing, verify you have:
 - [ ] Actually edited files — analysis alone is incomplete
 - [ ] Registered every page add/move/delete in the navigation manifest, where one exists
 - [ ] Given every procedure page a worked example with expected output
-- [ ] Performed Step 4: verified commands, keys, paths, behavior, and links against the code, and recorded the "Claims verified" list
+- [ ] Performed Step 4: verified commands, keys, paths, behavior, each sentence's scope, and links against the code, narrowed or removed what the code does not confirm, and recorded the "Claims verified" list
 - [ ] Left release-notes/changelog files, the landing page, and styling assets untouched
 - [ ] Stayed within `[[EXTERNAL_DOC_LOCATION]]` boundaries
 

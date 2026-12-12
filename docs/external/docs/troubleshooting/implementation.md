@@ -142,7 +142,10 @@ Then start the run again. Untracked files do not trigger this stop; only tracked
 
 <Accordion title="The feature branch is checked out in another worktree">
 
-**Symptom:** branch setup reports that the branch is checked out in another linked worktree (`branch-live-in-other-worktree`), naming that worktree's path when it can be read. The run does not switch into that worktree. It continues on the branch it was started on when that branch belongs to this issue, and otherwise on a new branch cut from the base. If that recovery also stops, the run ends Blocked.
+**Symptom:** branch setup reports that the branch is checked out in another worktree, naming that worktree's path when it can be read. The run does not switch into that worktree. What happens next depends on whether the issue has an open pull request on that branch:
+
+- **Open pull request:** the run stops as Blocked, and the workpad reflection reads `Branch setup stopped: landing stopped, no recovery: resume-precheck-checkout-did-not-land; branch-live-in-other-worktree`, with the pull request number in the setup record. It does not cut a new branch, because that would open a second pull request for the same issue.
+- **No open pull request** (`branch-live-in-other-worktree`): the run continues on the branch it was started on when that branch belongs to this issue, and otherwise on a new branch cut from the base. If that recovery also stops, the run ends Blocked.
 
 A worktree in the middle of a rebase or bisect of the branch counts too. `git worktree list` shows that worktree as detached and the report names no path; finish or abort the rebase or bisect there to free the branch.
 
@@ -156,10 +159,28 @@ git worktree list
 PRFlow shares the working tree it was started in and cannot move into another one, so the run never uses the branch the other worktree holds. A run that cut a new branch leaves the other worktree's branch and its commits untouched.
 </Warning>
 
-To have the run use that branch, free it, then start the run again:
+A worktree left behind by an earlier session is common, for example after a `claude --worktree` session. To have the run use that branch, free it, then start the run again:
 
 ```bash
 git worktree remove <path>
+```
+
+To keep that worktree, or when it is your main checkout, which Git will not remove, switch it off the branch instead by running this in it:
+
+```bash
+git switch --detach
+```
+
+If Git refuses because the worktree is locked, unlock it first, then remove it:
+
+```bash
+git worktree unlock <path>
+```
+
+If the worktree's directory is already gone but `git worktree list` still shows it, clear the stale entry, unlocking a locked one first because `prune` skips it silently:
+
+```bash
+git worktree prune
 ```
 
 Finish and remove the other worktree, or move its work elsewhere. Use `git worktree remove --force` only when you are sure that worktree holds nothing you want.
@@ -176,6 +197,7 @@ When a run resumes an open pull request, or a branch an earlier run pushed, it b
 - `move-refused`: The move was refused and your local branch is still where it was, typically because an uncommitted or untracked file in your working tree would be overwritten.
 - `branch-fetch-failed`: The branch could not be fetched from the remote.
 - `branch-busy-in-other-worktree`: Another worktree is in the middle of a rebase or bisect of your current branch, so Git will not move it. Finish or abort that rebase or bisect, then start the run again.
+- `branch-live-in-other-worktree`: The open pull request's branch is checked out in, or being rebased or bisected by, another worktree; see *The feature branch is checked out in another worktree* above.
 - `fetched-tip-lacks-pr-head`: The fetched branch does not contain the pull request's head commit, for example after a force-push during setup.
 - `recover-adopt-lacks-origin-tip`: After an earlier branch-setup stop, the run chose to continue on your current branch, but that branch lacks commits already pushed for it.
 - `checkout-refused`, `git-state-unestablished` or `upstream-not-set`: Git refused the checkout; a repository state the check needs could not be established (for example, a git read failed, a shallow clone could not be deepened, or the base branch could not be fetched); or the branch could not be set to track its own remote branch.

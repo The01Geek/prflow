@@ -77,7 +77,7 @@ Schema of the context bundle (`.prflow/tmp/pr-<n>.context.json`):
 | `diffstat` | string | Summary: `"N files changed, +A -D"` |
 | `diff` | string\|null | Full unified diff (null when over byte cap) |
 | `diff_truncated` | boolean | True when diff was over the byte cap |
-| `human_postbot_diff` | string\|null | Combined patch of the non-merge, positively human-attributable commits AFTER the last bot/PR-author commit — the commits `post_bot_commits` counts, best-effort: a commit whose patch the API omits is skipped, and the field is null when none is available |
+| `human_postbot_diff` | string\|null | Combined patch of the commits `post_bot_commits` counts — the non-merge commits dated after (or undated) the run boundary, the PR's earliest `ready_for_review` event by a `[bot]` actor or the PR author. Best-effort: a commit is skipped when its patch cannot be read or has no text, the text is cut at `diff_byte_cap` with a truncation marker, and the field is null whenever no patch text was collected |
 | `issue_number` | number\|null | Linked issue number (from branch name or body) |
 | `issue` | object\|null | `{title, body, labels[], comments[{author,body,createdAt}]}` |
 | `review_comments` | array | Inline diff comments: `[{author,body,path,line,createdAt}]` |
@@ -88,6 +88,7 @@ Schema of the context bundle (`.prflow/tmp/pr-<n>.context.json`):
 | `reflections` | array | The bullet lines from the workpad's `## PRFlow Reflections` section (the reader also accepts the superseded pre-rename heading) — the bot's own self-reported friction notes (`[]` when none) |
 | `review_verdicts` | array | Verdict entries in time order, drawn from the **union** of the PR conversation comments and the durable bot PR reviews: `[{verdict,createdAt,source}]` where `verdict` is APPROVE or REJECT and `source` is `pr_comment` or `pr_review`. A verdict heading in either source qualifies (not only `/prflow:review` output), as does one of a bounded set of bot-authored verdict shapes. |
 | `review_verdict_unparsed_count` | number | Count of scanned comment/review artifacts that yielded no verdict from any rung yet carry an `APPROVE`/`REJECT` token in their first 30 lines — an upper bound on verdict-shaped artifacts the union did not parse, since an artifact merely mentioning the tokens also counts. It feeds no signal; `review_reject_outstanding` is derived from `review_verdicts` alone. |
+| `ci_failed_checks` | array\|null | The check-runs `signals.ci_failures_during_pr` counts: `[{name,conclusion}]`, each `name` cut to 120 characters. Null when CI could not be read. |
 | `implement_summary_comment` | string\|null | The `/prflow:implement` completion summary comment body |
 | `pr_devflow_provenance` | boolean | True iff the `PRFlow` provenance label (or its superseded `DevFlow` spelling) is on the PR or the resolved linked issue. |
 | `signals` | object | See below |
@@ -97,7 +98,7 @@ Schema of the context bundle (`.prflow/tmp/pr-<n>.context.json`):
 | Key | Type | Description |
 |-----|------|-------------|
 | `review_comments_count` | number | Total inline review comments |
-| `post_bot_commits` | number | Commits AFTER the last bot/PR-author commit whose author or committer login is positively human — excluded: a `[bot]`-suffixed login, the PR author's own, an unresolvable (blank) login, and a merge commit (`Merge branch 'main'` etc.) |
+| `post_bot_commits` | number\|string | Non-merge commits dated after (or undated) the run boundary — the PR's earliest `ready_for_review` event by a `[bot]` actor or the PR author — whoever made them, PRFlow's own later passes included. `"unavailable"` when no such event could be read or the commit list is empty or unusable: a missing measurement, not a count |
 | `ci_failures_during_pr` | number | Check-runs on the head SHA, across every page, whose conclusion is a real red signal — `failure`, `timed_out`, `action_required`, or any unrecognised conclusion (a denylist, so an unknown future one counts). Superseded runs (`cancelled`, `stale`) and `success`/`neutral`/`skipped`/still-running do not count. |
 | `ci_status_unknown` | boolean | True when the check-runs read failed or yielded no usable count, so `ci_failures_during_pr` is not trustworthy — CI status could not be established, which is never spotless. |
 | `workpad_final_status` | string | Parsed Status line from the workpad, e.g. `"Complete"`, `"Blocked"`, `"Cancelled"`, or one of the absent/corrupt sentinels `"Unparsed"` / `"Absent"` / `"NoIssue"`. |
@@ -120,8 +121,8 @@ The bot wrote all of this for itself, so friction sanitized out of commit
 messages and PR descriptions survives here. When the workpad conflicts with the
 polished narrative elsewhere, favor the workpad and quote concrete passages.
 After the workpad, the strongest signals are `review_verdicts` / `pr_reviews` /
-`review_comments` (reviewer pushback), then `human_postbot_diff` (what humans
-had to fix), then `commits` (message trail), then `issue` (original intent).
+`review_comments` (reviewer pushback), then `human_postbot_diff` (what changed
+after the run boundary), then `commits` (message trail), then `issue` (original intent).
 
 ---
 
@@ -134,15 +135,15 @@ only for a PR it could not clear mechanically — a friction reflection forces
 analysis — but your grade is an outcome measure: analyze the PR fully, then
 grade what actually shipped.
 
-- `clean` — every mechanical signal is spotless (`signals.post_bot_commits` 0,
-  `signals.ci_failures_during_pr` 0, `signals.review_comments_count` 0,
-  `signals.review_reject_outstanding` false, `signals.ci_status_unknown` false,
-  `signals.workpad_final_status == "Complete"`) AND your analysis finds no
-  shipped defect. The analysis still runs and its fields are still recorded in
-  full (see the entry schema below); only the grade reflects that nothing went
-  wrong.
-- `imperfect` — the PR shipped but then needed substantive human commits
-  after the bot's last commit (`signals.post_bot_commits > 0`), or a
+- `clean` — every mechanical signal is spotless (`signals.post_bot_commits` 0
+  or `"unavailable"`, `signals.ci_failures_during_pr` 0,
+  `signals.review_comments_count` 0, `signals.review_reject_outstanding` false,
+  `signals.ci_status_unknown` false, `signals.workpad_final_status ==
+  "Complete"`) AND your analysis finds no shipped defect. The analysis
+  still runs and its fields are still recorded in full (see the entry schema
+  below); only the grade reflects that nothing went wrong.
+- `imperfect` — the PR shipped but then needed commits after the run
+  boundary (a numeric `signals.post_bot_commits > 0`), or a
   `/prflow:review` REJECT was left outstanding, or acceptance criteria from the
   linked issue were unmet.
 - `blocked` — `signals.workpad_final_status == "Blocked"` or the workpad /
@@ -153,7 +154,8 @@ mechanical signal above is spotless **and** your analysis found no shipped
 defect, and to `imperfect` otherwise.
 
 Interim workpad states (`Setup`, `Discovering`, `Reproducing`, `Planning`,
-`Implementing`, `Reviewing`, `Documenting`) mean the run never reached Phase 4
+`Implementing`, `Reviewing`, `Review & Fix` with or without its
+`(iteration <N>/<M>)` suffix, `Documenting`) mean the run never reached Phase 4
 — it is an incomplete run, not a quality issue. If `workpad_final_status` is one
 of those, print `{"skip": "incomplete run — workpad_final_status is <status>; skipping"}` and stop.
 
@@ -202,7 +204,7 @@ If nothing fits, use `other` and explain why in `descriptors`.
 | `lenient-verdict` | a review / lint / typecheck gate **ran and returned an approve-family verdict**, but the PR shipped a defect that pass should have caught — a finding flagged then demoted-and-shipped, or a defect the gate passed over. Requires a gate to have *run*: a PR with no gate or review (e.g. a purely human-authored PR) is **not** this. |
 | `deferred-verification` | a verification that was **runnable before merge** was deferred past the gate instead of run — e.g. a runnable acceptance criterion laundered into a `(post-merge)` tag, or a check punted to post-merge/CI that the orchestrator host could in fact have run. A check that genuinely needs a live runtime environment (deploy target, real third-party endpoint) is **not** this. |
 | `unmet-acceptance-criteria` | the PR merged without satisfying an explicit requirement from the linked issue. |
-| `incomplete-edit` | a partial change — an orphaned setup line after a deletion, a half-applied rename, a stale count not propagated, a leftover-after-removal artifact — i.e. the kind of thing a human had to clean up in `human_postbot_diff`. |
+| `incomplete-edit` | a partial change — an orphaned setup line after a deletion, a half-applied rename, a stale count not propagated, a leftover-after-removal artifact — i.e. the kind of thing cleaned up after the run boundary in `human_postbot_diff`. |
 | `convention-violation` | the bot broke a project convention: a `CLAUDE.md` rule, a `phpcs.xml.dist`/lint rule, a skill instruction, or a workpad invariant. |
 | `unverified-assumption` | the bot claimed something without checking it — a phantom symbol/class, "X already inherits Y so no edit needed", an unverified parent-component behavior, a wrong API rationale. |
 | `issue-quality` | the bottleneck was upstream of implementation — the issue was vague, missing acceptance criteria, missing repro steps, or out of scope. |
@@ -224,8 +226,8 @@ it cannot be read, compose the summary without it and report nothing about it �
 breadcrumb here would violate the stdout contract.
 
 One dense paragraph grounded in the bundle's primary sources. Quote the
-workpad status, the `/prflow:review` verdict(s), what the human had to fix in
-`human_postbot_diff` / `commits`, and which acceptance criteria slipped (if
+workpad status, the `/prflow:review` verdict(s), what changed after the run
+boundary in `human_postbot_diff` / `commits`, and which acceptance criteria slipped (if
 any). The reader should understand what went wrong without opening the PR.
 
 ### suggested_interventions

@@ -38,7 +38,7 @@ Read the exit code from the tool result. Only exit 0 (a conforming handoff whose
 **Read the last real CI verdict before Phase 3.4 (`proceed`, or a resumed run's pre-loop read).** The loop pushed every fix, so CI has already reported on this work, and nothing reads that report until finalization — by when the acceptance-criteria gate has run against a head CI may have rejected. Read it once, here, substituting the workpad `**Branch:**` value as a literal:
 
 ```bash
-gh run list --branch <feature-branch> --limit 30 --json databaseId,headSha,workflowName,event,status,conclusion,createdAt --jq '.[]|select(.status=="completed" and (.event=="pull_request" or .event=="push" or .event=="workflow_dispatch"))|"\(.createdAt) \(.workflowName) \(.databaseId) \(.headSha)"'
+gh run list --branch <feature-branch> --limit 30 --json databaseId,headSha,workflowName,event,status,conclusion,createdAt --jq '.[]|select(.status=="completed" and (.event=="pull_request" or .event=="push" or .event=="workflow_dispatch") and .conclusion!="skipped")|"\(.createdAt) \(.workflowName) \(.databaseId) \(.headSha)"'
 ```
 
 A completed run settles a verdict only through its jobs. A repository may suppress its own suite on a bot's mid-run push, and such a run still reports `success` with its expensive jobs `skipped` — so the newest *apparent* state can be green while the newest real one is a failure several commits back. Group the listed runs by workflow name, then classify them newest-first — at most five in total — until every group has settled or that budget is spent, substituting the run id as a literal:

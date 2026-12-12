@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 # Print a consumer-owned prompt-extension file verbatim, if present.
 #
-# Usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>' | --digest]
+# Usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>' | --digest | --out FILE]
 #   SKILL_NAME   the skill's directory name under skills/ (e.g. spec,
 #                implement, review). This is the only POSITIONAL argument.
 #   --section    optional; emit only the named section of the extension instead of
@@ -15,9 +15,17 @@
 #                'PROMPT-EXTENSION-DIGEST: sha256=<64 lowercase hex> bytes=<n>' where the
 #                digest is the SHA-256 of the exact bytes a whole-file load would print
 #                and n is their count (an absent/empty extension yields the SHA-256 of
-#                zero bytes and bytes=0). Mutually exclusive with --section (exit 2). A
+#                zero bytes and bytes=0). Mutually exclusive with --section and --out (exit 2). A
 #                repeated --digest is one --digest. An undeliverable extension, and a
 #                digest that cannot be computed, each exit 2 with empty stdout.
+#   --out FILE   optional; a whole-file load that writes the bytes it would print to FILE
+#                instead of stdout (stdout carries one line, the absolute path of the file
+#                written; the status and digest lines stay on stderr). A relative FILE resolves
+#                against git's top level, or the working directory when git reports none, and a
+#                write is refused (exit 2) unless FILE's directory resolves to .prflow/tmp/ there
+#                or below it, since callers hold this helper as a reader. content-present prints
+#                only after this load wrote the whole FILE; a failed write exits 2 with no token.
+#                Mutually exclusive with --section and --digest (exit 2).
 #
 # The --section extraction rule's four core clauses are SPECIFIED in the
 # `## Extraction rule` section of skills/spec/references/audit-prompt-template.md and
@@ -63,7 +71,7 @@
 #     a case-drifted heading must be reported rather than silently accepted.
 #
 # Reads <SKILL_NAME>.md from the selected extension directory and writes it
-# byte-for-byte to stdout when it exists. TWO branches select that directory:
+# byte-for-byte to stdout (or, when non-empty, the --out FILE) when it exists. TWO branches select that directory:
 #
 #   * DEVFLOW_PROMPT_EXTENSION_ROOT, when set and non-empty (issue #874) — the
 #     variable names the extension directory outright, so the composed path is
@@ -90,18 +98,19 @@
 #     shape is DETECTED since issue #12: an ancestor carrying a .prflow/ earns a
 #     lib/detect-ancestor-config.sh stderr breadcrumb naming the resolved root, that
 #     ancestor, and DEVFLOW_PROMPT_EXTENSION_ROOT as the remedy.)
-#     This is the ONLY branch that anchors on the
+#     This is the ONLY branch that anchors the extension read on the
 #     repo root, which the issue-#295 repo-root-reader enumerations in
 #     .prflow/config.schema.json and scripts/emit-git-env.sh record.
 #
 # In WHOLE-FILE mode (no --section) this also emits a
 # `load-prompt-extension.sh: PROMPT-EXTENSION-STATUS: <content-present|present-empty>` line on
 # STDERR (issue #1299), reusing scripts/render-prompt-extension.sh's status token strings:
-# `content-present` when a non-empty file's bytes were printed to stdout (decided by `-s`),
+# `content-present` when a non-empty file's bytes were printed to stdout, or written to the
+# --out FILE,
 # `present-empty` on the absent/empty no-op arm. The `-s` size test is the loader's own basis;
 # render-prompt-extension.sh instead classifies by whether its captured stdout is empty after
-# trailing-newline stripping, so a whitespace-only file differs between the two — each token
-# stays consistent with its own stdout. The token is STDERR-only so stdout stays byte-verbatim,
+# trailing-newline stripping, so a whitespace-only file differs between the two.
+# The token is STDERR-only so stdout carries only the extension's bytes, or under --out the path,
 # and it makes an absent/empty extension distinguishable from a harness refusal (which produces
 # no output at all). The `load-prompt-extension.sh: ` prefix marks the line as a diagnostic,
 # not extension content, for a reader of the merged stdout/stderr. --section mode emits no
@@ -115,8 +124,7 @@
 # repo-specific instructions to any skill by committing one Markdown file in
 # their own repo, with no plugin edit and no fork to maintain. The file lives in
 # the consumer's repo, never in the plugin, so marketplace updates never touch
-# it and never conflict with it. The skill that calls this treats the printed
-# text as additional instructions appended to the end of its own prompt.
+# it and never conflict with it.
 #
 # SKILL_NAME is validated BEFORE any filesystem access, on BOTH resolution branches:
 # a value that is empty or contains a '/' character or a '..' sequence is rejected
@@ -128,7 +136,7 @@
 #
 # WHOSE bytes those are is a property of the caller's environment, not of this
 # helper, and it differs by tier. On the local, interactive, and /devflow:implement
-# tiers the directory is the consumer's own checked-out repo, so the argument is the
+# tiers the directory is the consumer's own checked-out repo, so the arguments are the
 # only attacker-influenceable input (a skill could be coaxed to pass an unexpected
 # value) and the file's bytes are trusted. On the cloud REVIEW tier that premise does
 # not hold of the checkout: the cloud review tier's workflow (devflow-runner.yml, since
@@ -145,7 +153,7 @@
 # trailing newline beyond the file's own.
 #
 # Exit codes:
-#   0  file printed verbatim (or the selected section), or absent/empty (no-op) —
+#   0  file printed verbatim (or the selected section, or written to the --out FILE), or absent/empty (no-op) —
 #      including the designed no-op of an absent heading or an empty section under
 #      --section, which additionally emits a stderr breadcrumb when the heading is
 #      absent from a NON-empty extension (the no-op stays exit 0; the breadcrumb
@@ -158,7 +166,10 @@
 #      symlink whose target is missing, or not a regular file — a directory or a
 #      symlink resolving to one) — refused loudly rather than left to masquerade as
 #      the empty no-op the calling skill treats as "proceed unchanged", which would
-#      silently drop the consumer's customization
+#      silently drop the consumer's customization — OR --digest combined with
+#      --section, a --digest that cannot be computed, or an --out FILE that could not be
+#      written (an --out missing its value or given a '--'-prefixed one, or combined
+#      with --section/--digest, is a bad argument)
 
 set -euo pipefail
 
@@ -251,10 +262,50 @@ sys.stdout.write("sha256=%s bytes=%d" % (hashlib.sha256(data).hexdigest(), len(d
 PYEOF
 }
 
+# Copy $1's bytes to $2 (relative to root $3 unless absolute) through a sibling temp file and
+# os.replace, so a reader never sees a partial file there, then print the written file's
+# absolute path. The write is refused unless the destination's directory resolves, symlinks and
+# '..' followed, to what $3/.prflow/tmp resolves to or below it. That scratch root itself is
+# trusted, a symlinked one included.
+# python3 only (preflight-guaranteed). Returns non-zero on any failure.
+_lpe_write_out() {
+    python3 - "$1" "$2" "$3" <<'PYEOF'
+import os, sys, tempfile
+# The failure line carries the destination path, which the stream's own encoding may not hold.
+sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+src, dst = sys.argv[1], os.path.join(sys.argv[3], sys.argv[2])
+tmp = None
+try:
+    scratch = os.path.realpath(os.path.join(sys.argv[3], ".prflow", "tmp"))
+    # The directory the file lands in: os.replace swaps a symlinked last component, never follows it.
+    landed = os.path.realpath(os.path.dirname(dst))
+    if os.path.commonpath([scratch, landed]) != scratch:
+        raise ValueError("it does not resolve inside '%s'" % scratch)
+    with open(src, "rb") as fh:
+        data = fh.read()
+    fd, tmp = tempfile.mkstemp(prefix=".lpe-out-", dir=os.path.dirname(dst) or ".")
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
+    os.replace(tmp, dst)
+except BaseException as exc:
+    if tmp is not None:
+        try:
+            os.unlink(tmp)
+        except OSError as rm_exc:
+            sys.stderr.write("load-prompt-extension.sh: could not remove temporary file '%s': %s\n" % (tmp, rm_exc))
+    sys.stderr.write("load-prompt-extension.sh: could not write --out '%s': %s\n" % (dst, exc))
+    sys.exit(1)
+# Bytes, so the stream's encoding never decides them: the on-disk name on POSIX, UTF-8 on Windows
+# (os.fsencode there follows a legacy code-page setting), with forward slashes for backslashes.
+path = os.path.join(landed, os.path.basename(dst)).replace(os.sep, "/")
+sys.stdout.buffer.write((path.encode("utf-8", "surrogatepass") if os.name == "nt" else os.fsencode(path)) + b"\n")
+PYEOF
+}
+
 skill="${1:-}"
 
 if [ -z "$skill" ]; then
-    echo "load-prompt-extension.sh: usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>']" >&2
+    echo "load-prompt-extension.sh: usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>' | --digest | --out FILE]" >&2
     exit 2
 fi
 
@@ -266,7 +317,7 @@ fi
 # to close.
 case "$skill" in
     --*)
-        echo "load-prompt-extension.sh: SKILL_NAME must be the first argument, but got the flag '$skill' (usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>'])" >&2
+        echo "load-prompt-extension.sh: SKILL_NAME must be the first argument, but got the flag '$skill' (usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>' | --digest | --out FILE])" >&2
         exit 2
         ;;
 esac
@@ -283,6 +334,8 @@ esac
 section=""
 section_requested=0
 digest_requested=0
+out_file=""
+_lpe_out_written=0
 shift || true
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -291,6 +344,20 @@ while [ "$#" -gt 0 ]; do
             # --section is enforced after the loop, so both flags are still parsed here.
             digest_requested=1
             shift
+            ;;
+        --out)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+                echo "load-prompt-extension.sh: --out requires a file path" >&2
+                exit 2
+            fi
+            case "$2" in
+                --*)
+                    echo "load-prompt-extension.sh: --out value '$2' looks like a flag, not a file path" >&2
+                    exit 2
+                    ;;
+            esac
+            out_file="$2"
+            shift 2
             ;;
         --section)
             if [ "$#" -lt 2 ]; then
@@ -313,7 +380,7 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         --*)
-            echo "load-prompt-extension.sh: unrecognized argument '$1' (usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>'])" >&2
+            echo "load-prompt-extension.sh: unrecognized argument '$1' (usage: load-prompt-extension.sh SKILL_NAME [--section '<## heading>' | --digest | --out FILE])" >&2
             exit 2
             ;;
         *)
@@ -352,6 +419,10 @@ if [ "$digest_requested" -eq 1 ] && [ "$section_requested" -eq 1 ]; then
     echo "load-prompt-extension.sh: --digest cannot be combined with --section" >&2
     exit 2
 fi
+if [ -n "$out_file" ] && { [ "$digest_requested" -eq 1 ] || [ "$section_requested" -eq 1 ]; }; then
+    echo "load-prompt-extension.sh: --out cannot be combined with --section or --digest" >&2
+    exit 2
+fi
 
 # Reject path-traversal vectors before touching the filesystem. '*/*' matches any
 # slash; '*..*' matches any '..' sequence (covering '..', '../x', 'x/../y').
@@ -376,6 +447,8 @@ esac
 # already refuses a name carrying '/' or '..', which is what keeps the composed path
 # inside the selected root on both branches.
 _lpe_old_ext_dir=""
+# Assigned here so a value inherited from the environment is never taken as the --out root.
+_devflow_root=""
 if [ -n "${DEVFLOW_PROMPT_EXTENSION_ROOT:-}" ]; then
     ext_dir="$DEVFLOW_PROMPT_EXTENSION_ROOT"
     # Scoped to this branch alone. A caller that leaves the variable unset (every
@@ -537,7 +610,27 @@ if [ -f "$ext_file" ]; then
         exit 2
     fi
     if [ "$section_requested" -eq 0 ]; then
-        cat "$ext_file"
+        if [ -z "$out_file" ]; then
+            cat "$ext_file"
+        elif [ -s "$ext_file" ]; then
+            # The DEVFLOW_PROMPT_EXTENSION_ROOT branch resolved no repo root.
+            if [ -z "$_devflow_root" ]; then
+                _devflow_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+                    _devflow_root="$(pwd)"
+                    if [ ! -d "${_devflow_root}/.prflow" ]; then
+                        _git_err="$(git rev-parse --show-toplevel 2>&1 >/dev/null)" || true
+                        echo "load-prompt-extension.sh: could not resolve a git repo root${_git_err:+ (git: ${_git_err})} and no .prflow/ at '${_devflow_root}' for --out" >&2
+                    fi
+                }
+            fi
+            # Exits before the status block below, so a failed write prints no token. The line
+            # names the failure when python3 itself could not start and printed none.
+            _lpe_write_out "$ext_file" "$out_file" "$_devflow_root" || {
+                echo "load-prompt-extension.sh: --out did not complete" >&2
+                exit 2
+            }
+            _lpe_out_written=1
+        fi
     else
         # One pass over the file, tracking three pieces of state: whether we are
         # inside a fenced code block, inside an HTML comment block, and inside the
@@ -688,7 +781,7 @@ if [ -f "$ext_file" ]; then
 fi
 
 # issue #1299: whole-file status token, computed once, emitted at one STDERR site (never
-# stdout — stdout stays byte-verbatim). Undeliverable shapes exited 2 above. The
+# stdout). Undeliverable shapes exited 2 above. The
 # `load-prompt-extension.sh: ` prefix marks the line as a diagnostic, not extension content.
 if [ "$section_requested" -eq 0 ]; then
     # issues #200, #216: on a WHOLE-FILE spec load (never --section or --digest, which
@@ -711,13 +804,15 @@ if [ "$section_requested" -eq 0 ]; then
             echo "load-prompt-extension.sh: found '${_lpe_stray_ci}' beside the spec extension; the spec run will NOT read it because '${ext_file}' is present — move its content into '${ext_file}', then remove the stray file (run /prflow:init to migrate a lone create-issue.md)" >&2
         fi
     fi
-    if [ -f "$ext_file" ] && [ -s "$ext_file" ]; then
+    # Under --out the token also needs this load's own write: the file can change between
+    # the `-s` test that gates the write and this one.
+    if [ -f "$ext_file" ] && [ -s "$ext_file" ] && { [ -z "$out_file" ] || [ "$_lpe_out_written" -eq 1 ]; }; then
         _wf_status=content-present
     else
         _wf_status=present-empty
     fi
     printf 'load-prompt-extension.sh: PROMPT-EXTENSION-STATUS: %s\n' "$_wf_status" >&2
-    # Whole-file digest on STDERR only (stdout stays byte-verbatim), under the same diagnostic
+    # Whole-file digest on STDERR only, under the same diagnostic
     # prefix. Fail-soft: a failed digest prints 'unestablished (<reason>)' and must not touch
     # stdout or the exit status.
     if [ -f "$ext_file" ]; then
