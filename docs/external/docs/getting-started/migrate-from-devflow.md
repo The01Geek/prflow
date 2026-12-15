@@ -50,10 +50,10 @@ Initialization performs the rename first, before it scaffolds anything. It chang
 - Updates the plugin name and version pin.
 
 <Note>
-  These changes are applied together or not at all. If any precondition fails, the migration changes nothing and the repository stays byte-for-byte as it was. Follow the reported fix rather than moving files or rewriting workflow paths by hand — a half-migrated repository fails silently instead of loudly.
+  If any precondition fails, the migration changes nothing and the repository stays byte-for-byte as it was. Follow what the report tells you to do — a half-migrated repository fails silently instead of loudly.
 </Note>
 
-After the rename attempt, initialization continues with its normal setup and may change other files. Review the final diff either way, including when the rename was refused.
+After a successful rename, initialization continues with its normal setup and may change other files; review the final diff. When the rename does not succeed, initialization makes no further setup change: it relays the migration's report, names the setup it skipped and still runs the dependency check. `install.sh` likewise stops before its own changes with a `layout check failed:` error, and when the installer that initialization runs stops that way, initialization skips its remaining setup too.
 
 ## Messages You May See
 
@@ -61,7 +61,7 @@ After the rename attempt, initialization continues with its normal setup and may
 | --- | --- |
 | `APPLIED` | Every part of the rename landed together. The diff is large but mechanical. |
 | `ALREADY MIGRATED` | The repository is already on the current layout. Nothing changed. |
-| `REFUSED` | The rename changed nothing. Initialization may still perform other setup. Resolve the reported blockers, then run it again. |
+| `REFUSED` | The rename did not complete, and initialization skips the rest of its setup. Usually nothing changed. If the line says the rollback is incomplete, it names the journal and the staging folder; restore by hand from what remains of them. Resolve the reported blockers. For a leftover `.prflow.migrate-journal`, check the tree against the steps it lists and finish or undo whatever is half-done before you delete it. Then run initialization again. |
 | `NOTHING TO MIGRATE` | No PRFlow or DevFlow state directory was found. This is a first-time install, not a migration. |
 | `could not migrate …` | A specific file the migration does not own, usually a workflow the installer does not ship. Update or remove it by hand. |
 

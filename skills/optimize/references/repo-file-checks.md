@@ -22,8 +22,19 @@ Before reading any file a check below names, classify the batch in one call, pas
 
 ```bash
 python3 -c '
-import errno, os, sys
+import errno, os, subprocess, sys
 r = os.path.realpath(sys.argv[1])
+L = []
+def roots():
+    if not L:
+        try:
+            g = subprocess.run(["git", "-C", r, "worktree", "list", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+            sys.stderr.write(g.stderr if g.returncode else "")
+            L.append(None if g.returncode else [os.path.realpath(x.split("\n")[0][9:]) for x in g.stdout.split("\n\n") if x.startswith("worktree ") and "prunable" not in [y.split(" ")[0] for y in x.split("\n")]])
+        except OSError as e:
+            sys.stderr.write("worktree list failed: %s\n" % e)
+            L.append(None)
+    return L[0]
 c = os.environ.get("CLAUDE_CONFIG_DIR") or (os.path.join(os.environ["HOME"], ".claude") if os.environ.get("HOME") else "")
 if not c:
     sys.exit("Claude configuration directory unset")
@@ -55,6 +66,10 @@ for p in sys.argv[2:]:
             s = "memory"
         elif not under(r, q):
             s = "outside"
+        elif roots() is None:
+            s = "unreadable"
+        elif max((w.lower() for w in roots() if under(w.lower(), k)), key=len, default="") != h:
+            s = "outside"
         else:
             s = "inside"
             t = os.path.relpath(q, r)
@@ -69,6 +84,16 @@ for p in sys.argv[2:]:
 ```
 
 Each line names a file `inside` (read it, unless another section here skips it; a line ending `-> <target>` names a path that resolves to that file in the repository, such as a symlink, and the file is read and reported once, under both paths), `memory` (user memory, such as a file in the session's Claude configuration directory or a `CLAUDE.local.md` by its name or its target's: list it as not followed, without reading it), `outside` (such as a symlink out of the repository: list it as not followed, without reading it), `absent` (list it as a stale path, unless a git listing named it: skip it, as a sparse checkout leaves such files off disk), `broken` (a symlink whose target is missing or loops: list it as a stale path) or `unreadable` (list it as not read). A refused or failing call means the reads it covers did not run, as does a listed path git printed in double quotes, which is not passed.
+
+## State directory
+
+The caller selects a root's state directory, reading no checkout file:
+
+```bash
+"${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/config-get.sh --state-dir '<root>'
+```
+
+The lookup succeeds only when it exits 0 and prints on stdout exactly one line equal to `<root>/.prflow` or `<root>/.devflow`; a superseded-directory note on stderr, a line beginning `prflow:`, does not fail it. `<state>` is that line's last segment, the state path relative to `<root>`.
 
 ## Agent-instruction-file check
 
@@ -101,7 +126,7 @@ Read whole, once each, the listed files and the `CLAUDE.md` locations and root a
 
 ## Skill extensions and config
 
-The state directory `<state>` is `.prflow` when `test -d '<root>/.prflow'` exits 0, else `.devflow` when `test -d '<root>/.devflow'` exits 0, else `.prflow`; a probe ending other than with exit 0 or 1 means this check did not run. List its config and extensions, tracked or not:
+`<state>` is the state directory the caller selected under *State directory*; when the caller passes none, this check did not run. List its config and extensions, tracked or not:
 
 ```bash
 git -c core.quotePath=false ls-files --full-name --cached --others -- ':(top,glob)<state>/config.json' ':(top,glob)<state>/skill-extensions/*.md' ':(top,glob)<state>/prompt-extensions/*.md'

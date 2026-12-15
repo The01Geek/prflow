@@ -575,7 +575,7 @@ offer_python3_shim() {
   # branch): for a benign rc-2 refusal the provisioner's own `devflow-python:` breadcrumb on
   # stderr already names the specific cause; for genuine breakage the rc here makes it
   # diagnosable rather than laundered into apparent success.
-  bash "$prov" || { rc=$?; log "the Python interpreter resolver exited non-zero (rc $rc); install continues — re-run 'bash $prov' to see its diagnostics."; }
+  bash "$prov" || { rc=$?; log "the Python interpreter resolver exited non-zero (rc $rc); re-run 'bash $prov' to see its diagnostics."; }
 }
 
 # ============================================================================
@@ -1287,15 +1287,9 @@ devflow_report_stale_config_identifiers() {
   # to find, so no python3 is spent. Re-read the assignment above before asserting which way
   # this falls.
   [ -n "$DEVFLOW_STALE_BOT_LOGINS" ] || return 0
-  local cfg
-  # Whichever state directory this repository actually has: a consumer whose Tier-1
-  # migration refused still keeps its config under the superseded name, and reporting
-  # against a path that does not exist would be a silent no-op on the population that
-  # most needs the notice.
-  if [ -f .prflow/config.json ]; then cfg=.prflow/config.json
-  elif [ -f .devflow/config.json ]; then cfg=.devflow/config.json
-  else return 0
-  fi
+  # The layout gate runs first, so the config is never still under .devflow/ here.
+  local cfg=.prflow/config.json
+  [ -f "$cfg" ] || return 0
   devflow_resolve_python || {
     log "warning: no working python3 — could not check $cfg for superseded PRFlow identifiers; run /prflow:init to correct them."
     return 0
@@ -1330,8 +1324,33 @@ def walk(base):
         if os.path.isfile(root):
             out[scope] = root
             continue
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames.sort()
+        # Directory links are followed, as the sandbox copy follows them, and like that
+        # copy the walk stops at a directory already on its own path (a link cycle, whose
+        # sandbox stand-in the diff then reports UNREADABLE). A state directory is copied
+        # one entry at a time, so its own root is not on that path. The excluded trees are
+        # not entered at all.
+        chain = {root: frozenset()}
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+            seen = chain.pop(dirpath, frozenset())
+            try:
+                st = os.stat(dirpath)
+                if dirpath != root or scope not in (".prflow", ".devflow"):
+                    seen = seen | {(st.st_dev, st.st_ino)}
+            except OSError:
+                pass
+            keep = []
+            for d in sorted(dirnames):
+                p = os.path.join(dirpath, d)
+                if os.path.relpath(p, base).replace(os.sep, "/") in SKIP:
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                if (st.st_dev, st.st_ino) not in seen:
+                    chain[p] = seen
+                    keep.append(d)
+            dirnames[:] = keep
             for name in sorted(filenames):
                 fp = os.path.join(dirpath, name)
                 rel = os.path.relpath(fp, base).replace(os.sep, "/")
@@ -1446,11 +1465,55 @@ devflow_render_preview() {
 # apply path would see. `vendor` is skipped — the apply path recreates it from $SRC when
 # DEVFLOW_VENDOR=1 and never reads the existing one — and `tmp` is skipped as the ignored
 # scratch dir the upgrade never writes (it can be large, and hold files the diff cannot open).
+#
+# Subtrees are copied with links dereferenced, so no sandbox write can reach the real
+# checkout or a link's target; an entry the copy cannot reach becomes a stand-in link into
+# a scratch directory beside the sandbox, and its preview can differ from the apply. The
+# root .gitignore below keeps its link on purpose.
+devflow_preview_standin() {  # $1 = sandbox path to replace
+  DEVFLOW_PREVIEW_N=$((DEVFLOW_PREVIEW_N + 1))
+  rm -rf "$1"
+  ln -s "$DEVFLOW_PREVIEW_VOID/$DEVFLOW_PREVIEW_N" "$1"
+}
+devflow_preview_copy() {  # $1 = real path, $2 = sandbox path (created)
+  if [ -e "$1" ]; then
+    cp -R -L "$1" "$2" && return 0
+    if [ -d "$2" ] && [ ! -L "$2" ]; then
+      log "warning: could not copy part of $1 into the dry-run sandbox (see the error above); the preview below cannot show what is missing."
+      devflow_preview_fill "$1" "$2"
+      return 0
+    fi
+    log "warning: could not copy $1 into the dry-run sandbox (see the error above); the preview below cannot show it."
+  fi
+  devflow_preview_standin "$2"
+}
+devflow_preview_fill() {  # $1 = real directory, $2 = its partial sandbox copy
+  local e n ro=no
+  # A directory that cannot be listed is unreachable as a whole.
+  if [ ! -r "$1" ] || [ ! -x "$1" ]; then
+    devflow_preview_standin "$2"
+    return 0
+  fi
+  # A read-only copy is opened only for the fill and closed again, so the sandbox apply
+  # meets the same permissions the real one would.
+  if [ ! -w "$2" ]; then ro=yes; chmod u+w "$2"; fi
+  for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    n="$2/${e##*/}"
+    if [ ! -e "$n" ] && [ ! -L "$n" ]; then
+      devflow_preview_standin "$n"
+    elif [ -d "$e" ] && [ -d "$n" ] && [ ! -L "$n" ]; then
+      devflow_preview_fill "$e" "$n"
+    fi
+  done
+  if [ "$ro" = yes ]; then chmod u-w "$2"; fi
+}
 devflow_build_preview() {
   local real="$1" prev="$2" d
-  mkdir -p "$prev"
+  mkdir -p "$prev" "$prev.void"
+  DEVFLOW_PREVIEW_VOID="$prev.void" DEVFLOW_PREVIEW_N=0
   for d in .claude-plugin .github; do
-    [ -e "$real/$d" ] && cp -R "$real/$d" "$prev/$d"
+    [ -e "$real/$d" ] && devflow_preview_copy "$real/$d" "$prev/$d"
   done
   # BOTH state-directory names: an un-migrated consumer carries only the superseded
   # one, and a preview that skipped it would render an empty (i.e. reassuring) diff
@@ -1459,16 +1522,16 @@ devflow_build_preview() {
     if [ -d "$real/$_sd" ]; then
       mkdir -p "$prev/$_sd"
       for d in "$real"/"$_sd"/*; do
-        [ -e "$d" ] || continue
+        [ -e "$d" ] || [ -L "$d" ] || continue
         case "${d##*/}" in vendor|tmp) continue ;; esac
-        cp -R "$d" "$prev/$_sd/"
+        devflow_preview_copy "$d" "$prev/$_sd/${d##*/}"
       done
       [ -f "$real/$_sd/.gitignore" ] && cp "$real/$_sd/.gitignore" "$prev/$_sd/.gitignore"
     fi
   done
   if [ -e "$real/.claude/plugins" ]; then
     mkdir -p "$prev/.claude"
-    cp -R "$real/.claude/plugins" "$prev/.claude/plugins"
+    devflow_preview_copy "$real/.claude/plugins" "$prev/.claude/plugins"
   fi
   if [ -f "$real/.claude/settings.json" ]; then
     mkdir -p "$prev/.claude"
@@ -1499,9 +1562,48 @@ devflow_build_preview() {
   fi
 }
 
+# ── The layout gate ─────────────────────────────────────────────────────────
+# The ATOMIC Tier-1 migration (issue #1002) runs before anything else writes, through
+# the same helper /prflow:init calls. Its result gates the install (issue #4261): the
+# installer continues only when the helper exits 0, or when the helper file is absent and
+# the target is FRESH — none of the four names below exists as a file, directory or link.
+# Every later write can create .prflow/, which the state-directory resolver then prefers
+# over a still-present .devflow/, so continuing past a failed migration can replace the
+# consumer's config with defaults.
+#
+# $1 = the tree to check, $2 = --apply (migrate it) or --preview (the helper's own
+# preview: plans and validates, writes nothing), $3 = where the stop says the helper failed
+# (default: this checkout). A present helper is run through bash,
+# so a lost executable bit cannot turn it into "absent".
+devflow_layout_check() {
+  local root="$1" helper="$SRC/scripts/migrate-consumer-tier1.sh" rc=0 p
+  if [ -f "$helper" ]; then
+    if [ "$2" = --apply ]; then
+      bash "$helper" --apply --pin "$PIN" "$root" || rc=$?
+    else
+      bash "$helper" "$root" || rc=$?
+    fi
+    [ "$rc" -eq 0 ] || devflow_layout_stop "scripts/migrate-consumer-tier1.sh exited $rc ${3:-in this checkout} (its lines above name the cause)"
+    return 0
+  fi
+  for p in .prflow .devflow .prflow.migrate-journal .prflow.migrate-stage; do
+    if [ -e "$root/$p" ] || [ -L "$root/$p" ]; then
+      devflow_layout_stop "scripts/migrate-consumer-tier1.sh is missing from the source tree and $p exists in this checkout"
+    fi
+  done
+  log "scripts/migrate-consumer-tier1.sh is missing from the source tree, and no state directory or migration leftover is here, so the Tier 1 migration has nothing to do."
+}
+devflow_layout_stop() {
+  # The shim offer is the one step kept on the stop path: without python3 the migrator
+  # cannot run, so the offer is the remedy. It never runs on a dry run.
+  if [ "$MODE" = apply ]; then offer_python3_shim "$SRC"; fi
+  die "layout check failed: $1. install.sh stopped before its own writes. Resolve that and re-run."
+}
+
 # ── The one apply path ──────────────────────────────────────────────────────
-# Every write this installer performs happens here, and the dry run performs it too —
-# against a sandbox. A SUBSHELL function, so the `cd` cannot move the resolution base
+# This installer's own file writes happen here, and the dry run performs them against a
+# sandbox. The layout gate's migration runs before this function and the post-apply
+# telemetry and learnings helpers after it. A SUBSHELL function, so the `cd` cannot move the resolution base
 # of anything outside it and every path below stays the repo-relative literal it has
 # always been.
 #
@@ -1516,54 +1618,50 @@ devflow_build_preview() {
 # still lands under $1, which is what keeps a preview a preview.
 devflow_apply_all() (
   cd "$1" || die "could not enter $1"
-  local pin="$2" ref="$3" scan="${4:-}" tier1_rc=0
-
-  # 0. The ATOMIC Tier-1 migration (issue #1002), before anything else writes.
-  #    A consumer whose tree is still the superseded layout must be relocated
-  #    WHOLE — state directory, workflow contents, marketplace source, version pin —
-  #    before the copy loop refreshes workflows or the scaffolder touches the config,
-  #    because either of those against a half-moved tree is the silently-denied state
-  #    the migration exists to prevent. The helper is a strict no-op on a tree that
-  #    is already migrated or has nothing to migrate, so this costs a fresh install
-  #    nothing. Same helper /prflow:init calls, so the two entry points cannot drift.
-  if [ -x "$SRC/scripts/migrate-consumer-tier1.sh" ]; then
-    "$SRC/scripts/migrate-consumer-tier1.sh" --apply --pin "$pin" "$PWD" || tier1_rc=$?
-  elif [ -d .devflow ]; then
-    # Only a tree that ACTUALLY carries the superseded layout is stranded by a missing
-    # helper. Failing closed here for a repository with nothing to migrate would strand
-    # every first-time install behind a file it never needed.
-    tier1_rc=2
-    log "warning: scripts/migrate-consumer-tier1.sh is missing from the source tree, and this repository still carries a superseded .devflow/ state directory; the Tier 1 migration could not run."
-  else
-    log "no superseded .devflow/ state directory here; the Tier 1 migration has nothing to do."
-  fi
+  local pin="$2" ref="$3" scan="${4:-}"
 
   # 1. Plugin tree. Thin by default — the vendor-plugin composite action puts it
   #    in the workspace at runtime, so it need not be committed. DEVFLOW_VENDOR=1
   #    commits it instead (self-hosting). Both paths copy through the ONE shared
   #    slice definition, so the file set can never drift between installer and CI.
-  # Vendor-mode detection (issue #576): a repository that already commits the plugin tree
-  # under .prflow/vendor/prflow/ is treated as vendor mode even on a thin install, so an
-  # upgrade refreshes the committed tree instead of leaving CI run the stale committed copy.
-  # Read the REAL target root, never the dry-run sandbox ($1 here, which carries no
-  # .prflow/vendor — devflow_build_preview skips it): `scan` is the real repo on a dry run
-  # and empty on a real apply (where $PWD is already the real repo). A bare-.git or non-repo
-  # target makes git ls-files fail → empty → NOT vendor mode, keeping today's thin behavior.
-  local real_root="${scan:-$PWD}" _vendor_tracked="" _vendor_autodetected=0
-  _vendor_tracked="$(git -C "$real_root" ls-files -- '.prflow/vendor/prflow' 2>/dev/null || true)"
-  if [ "${DEVFLOW_VENDOR:-}" != "1" ] && [ -n "$_vendor_tracked" ]; then
-    DEVFLOW_VENDOR=1
-    _vendor_autodetected=1
+  # Migration can move a plugin without staging it. Use the real index in
+  # both modes. With pipefail, even a late Git failure discards the result.
+  local current=.prflow/vendor/prflow legacy=.devflow/vendor/devflow tracking
+  if [ "${DEVFLOW_VENDOR:-}" = 1 ]; then
+    tracking=explicit
+  elif ! tracking="$(
+    unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_ICASE_PATHSPECS
+    shopt -u nocasematch
+    git -C "${scan:-$PWD}" --git-dir=.git --work-tree=. ls-files -z -- "$current" "$legacy" 2>/dev/null | {
+      seen=thin
+      while IFS= read -r -d '' entry; do
+        case "$entry" in
+          ("$current"|"$current"/*) seen=current ;;
+          ("$legacy"|"$legacy"/*) [ "$seen" = current ] || seen=legacy ;;
+          (*) exit 1 ;;
+        esac
+      done
+      [ -z "$entry" ] && printf '%s' "$seen"
+    }
+  )"; then
+    tracking=unknown
   fi
-  if [ "${DEVFLOW_VENDOR:-}" = "1" ]; then
-    if [ "$_vendor_autodetected" = 1 ]; then
-      log "refreshing the committed plugin tree → .prflow/vendor/prflow/ (a git-tracked vendor tree was found; to switch to a thin install, remove the committed .prflow/vendor/prflow/ tree and re-run)"
-    else
-      log "vendoring plugin → .prflow/vendor/prflow/ (DEVFLOW_VENDOR=1)"
-    fi
-    devflow_copy_slice "$SRC" ".prflow/vendor/prflow"
-  else
-    log "thin install: the plugin is fetched at runtime (set DEVFLOW_VENDOR=1 to commit it instead)"
+  case "$tracking" in
+    explicit) log "vendoring plugin → $current/ (DEVFLOW_VENDOR=1)" ;;
+    current)
+      DEVFLOW_VENDOR=1
+      log "refreshing the committed plugin tree → $current/ (a git-tracked vendor tree was found; to switch to a thin install, remove the committed $current/ tree and re-run)"
+      ;;
+    legacy)
+      log "warning: vendor files are tracked only under $legacy/. This thin install will not refresh the plugin and may ignore files moved to $current/. To keep shipping the plugin, save local edits before replacement. Run the matching installer with DEVFLOW_VENDOR=1 and --apply, keeping the same repository and ref. For offline installs point DEVFLOW_SRC at that release outside the state tree. Before committing, check the refreshed plugin version, the staged paths and that .prflow/.gitignore no longer ignores /vendor/."
+      ;;
+    unknown)
+      log "warning: vendor tracking could not be confirmed from the Git index. This thin install will not refresh the plugin. Check the index and retry before committing."
+      ;;
+    thin) log "thin install: the plugin is fetched at runtime (set DEVFLOW_VENDOR=1 to commit it instead)" ;;
+  esac
+  if [ "${DEVFLOW_VENDOR:-}" = 1 ]; then
+    devflow_copy_slice "$SRC" "$current"
   fi
 
   # Upgrade migration: remove a stale committed tree at the old .claude/plugins/devflow
@@ -1618,18 +1716,9 @@ JSON
   # https://prflow.ai/docs/runs/cloud/triggers (issue #990).
   log "installing workflows + composite actions"
   mkdir -p .github/workflows .github/actions
-  # SHARED FATE with the Tier-1 migration above (issues #988, #1002). Ordering alone
-  # does not help: the copy loop would happily refresh both workflows and leave them
-  # reading a state directory the refused migration never moved — exactly the split
-  # the migration is all-or-nothing to prevent. So the write is CONDITIONAL on the
-  # migration having succeeded, and the skip says why.
-  if [ "$tier1_rc" -ne 0 ]; then
-    log "NOT refreshing the shipped workflow files: the Tier 1 migration did not complete (see its refusal above), and installing workflows that name the migrated layout against an un-migrated tree would leave every bundled-helper invocation unresolvable. Resolve the refusal and re-run."
-  else
   for w in devflow devflow-implement devflow-retrospective; do
     [ -f "$SRC/.github/workflows/$w.yml" ] && install_managed ".github/workflows/$w.yml" "$SRC/.github/workflows/$w.yml"
   done
-  fi
   # Drop PRFlow's superseded claude*.yml on upgrade (signature-guarded so an
   # Anthropic-owned claude.yml is never touched).
   prune_stale_devflow_workflows
@@ -1651,9 +1740,9 @@ JSON
   #     install-manifest write below — reordering breaks the fail-closed tuple gate. The
   #     manifest validated before publication is the SOURCE copy ($SRC/.prflow/lint-
   #     manifest.json), not the staged one. Digest the TARGET root: install_managed preserves a locally modified
-  #     artifact and the tier1_rc arm skips the workflow copy, so binding either to
-  #     source bytes it never received refuses provisioning forever. --digest-root is
-  #     the exception: the vendor-fetched readers are absent from this tree yet.
+  #     artifact, so binding it to source bytes it never received refuses provisioning
+  #     forever. --digest-root is the exception: the vendor-fetched readers are absent
+  #     from this tree yet.
   if [ -f "$SRC/.prflow/lint-manifest.json" ] && [ -f "$SRC/scripts/install_state.py" ]; then
     install_managed ".prflow/lint-manifest.json" "$SRC/.prflow/lint-manifest.json"
     if python3 "$SRC/scripts/lint_manifest.py" "$SRC/.prflow/lint-manifest.json" >/dev/null 2>&1; then
@@ -1805,7 +1894,8 @@ command -v git >/dev/null 2>&1 || die "git is required."
 [ -d .git ] || die "run this from the root of a git repository."
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+# A dry-run sandbox can mirror a read-only directory, which rm -rf alone cannot empty.
+trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 
 # The source tree. DEVFLOW_SRC points at an already-materialized plugin tree and skips
 # the clone entirely — the offline seam the test suite (network-free, gh-stubbed) drives
@@ -1908,7 +1998,10 @@ if [ "$MODE" = dry-run ]; then
   # The preview runs the REAL apply path against a sandbox copy of this repository, then
   # diffs the sandbox against it. There is no second implementation of the plan to drift.
   PREVIEW="$TMP/preview"
+  # The REAL checkout decides the gate: the sandbox carries neither migration leftover.
+  devflow_layout_check "$PWD" --preview
   devflow_build_preview "$PWD" "$PREVIEW"
+  devflow_layout_check "$PREVIEW" --apply "migrating the dry run's temporary sandbox copy, whose paths it names are deleted on exit"
   log "───── dry run: the plan ─────"
   # The 4th argument is the language-detection scan root (issue #971): the sandbox carries
   # only the installer's own subtrees, so detection must read the REAL repository to
@@ -1921,6 +2014,7 @@ if [ "$MODE" = dry-run ]; then
   exit 0
 fi
 
+devflow_layout_check "$PWD" --apply
 devflow_apply_all "$PWD" "$PIN" "$REF"
 
 # Migrate a consumer's pre-rename telemetry records onto the current branch (issue #336),

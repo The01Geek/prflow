@@ -57,24 +57,28 @@ Run this before the scaffolder, so everything after it operates on the migrated 
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/migrate-consumer-tier1.sh
 ```
 
-That is the preview: it classifies the repository, plans the four members, validates every precondition, and writes nothing. Show the user its plan. Then perform the migration:
+That is the preview: it classifies the repository, plans the four members, validates every precondition, and writes nothing. Show the user its plan. Run the apply only after a clean preview — exit status 0 with `PREVIEW COMPLETE`, `ALREADY MIGRATED` or `NOTHING TO MIGRATE` anywhere in its output:
 
 ```bash
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/migrate-consumer-tier1.sh --apply --pin-from-plugin
 ```
 
-`--pin-from-plugin` stamps the migrated version pin from this plugin's own published version. Read the helper's `prflow-migrate:` lines and respond per the matching branch:
+`--pin-from-plugin` stamps the migrated version pin from this plugin's own published version. Continue setup only after a clean apply — exit status 0 with `APPLIED`, `ALREADY MIGRATED` or `NOTHING TO MIGRATE` anywhere in its output. Read each result from the output and exit status of that command itself. Every other result at either command — among them a `REFUSED` line, a non-zero exit status, output with none of those outcome lines, conflicting lines, a command the session could not run, and missing output — makes this a deferred run (below). Read the helper's `prflow-migrate:` lines and respond per the matching branch:
 
 - `NOTHING TO MIGRATE …` — no state directory at either name, so this is a first-time install (not an un-migrated consumer); say nothing about migration and carry on, since the scaffolder below creates the directory.
 - `ALREADY MIGRATED …` — the repository is already on the current layout with nothing changed, so say nothing beyond that and carry on, except that a matching *incomplete* rename-sweep ledger (see *Then: offer an opt-in PRFlow rename sweep* below) triggers the renewed-consent resume described there.
 - `PREVIEW …` / `PLAN …` followed by `will migrate` lines — relay the plan, each line naming one member of the atomic unit (the state-directory move, the workflow-content rewrite, the marketplace-source rewrite, and the version pin).
 - `APPLIED every member of the atomic unit landed together.` — the migration succeeded, so tell the user their state directory moved to `.prflow/`, name the atomic-unit members, say the large mechanical diff needs review before committing, and then offer the opt-in rename sweep this terminal `APPLIED` triggers (see *Then: offer an opt-in PRFlow rename sweep* below, whose *Trigger* subsection states the authoritative rule).
-- `REFUSED …` — nothing was migrated and the repository is byte-identical, so present the migration as not done and relay every `blocked` line and the refusal's own remedy verbatim, then carry on, since the repository still works through the transitional read-through and a refusal is a report, not an init failure.
+- `REFUSED …` — relay every line it printed verbatim.
 - `could not migrate …` lines (which appear on the success path too) — relay each one naming the specific file, since these are items the migration deliberately does not own, chiefly a retained workflow `install.sh` does not ship and cannot refresh.
 
-Two things this step must not do. Never invent a partial migration — do not move the directory, edit a workflow, or rewrite the marketplace source with your file-edit tools when the helper refused. And never treat a refusal as a stop: nothing in this step may end `/prflow:init`.
+Never invent a partial migration — do not move the directory, edit a workflow, or rewrite the marketplace source with your file-edit tools when the helper refused.
 
 Report each fact once. The apply re-prints the same plan the preview showed, and the scaffolder further down reports the same retained unshipped workflow this step already named. Relay each distinct fact once per run, in whichever step surfaced it first, and say nothing when a later step merely repeats it — a report that says the same thing three times reads as three problems.
+
+### A deferred run
+
+From the failed or unestablished check on, make no further setup write and run no step that reads through the state directory: skip the telemetry-branch migration, the rename sweep, config scaffolding, the learnings migration, the cloud-tier question and installer (the automatic run included), both settings provisioners, the `setup` and allowlist enrichment, the superseded-identifier correction, label creation, the documentation step and the project-memory check, and change no state directory, branch or index. Still run the dependency preflight and the VS Code Copilot advisory. Describe the checkout only in the words of the output you received: relay the migrator's or installer's blocker lines and recovery advice, and add no statement of your own that nothing was migrated or that the repository is unchanged. Name the setup you skipped, and do not report that init succeeded or that a skipped step ran.
 
 ## Then: migrate a pre-rename telemetry branch
 
@@ -209,7 +213,7 @@ Relay each `learnings-migrate:` line once. When it staged the removal of tracked
 
 ## Then: install the cloud-tier workflows
 
-The scaffolder wrote config; `install.sh` is what places the `.github/workflows/*.yml` cloud-tier files. Read the `workflows` block from the config the scaffolder reported working on — its `scaffolded <path>` / `keeping existing <path>` line names the file, still `.devflow/config.json` on a repo whose Tier-1 migration was refused above, so never hardcode the path — and decide with preflight-guaranteed `python3` whether any `workflows.*` toggle is `true`, failing closed to "none enabled" on any read/parse failure or missing block:
+The scaffolder wrote config; `install.sh` is what places the `.github/workflows/*.yml` cloud-tier files. Read the `workflows` block from the config the scaffolder reported working on — its `scaffolded <path>` / `keeping existing <path>` line names the file, so never hardcode the path — and decide with preflight-guaranteed `python3` whether any `workflows.*` toggle is `true`, failing closed to "none enabled" on any read/parse failure or missing block:
 
 ```bash
 python3 -c 'import json, sys
@@ -230,25 +234,25 @@ On the arms that install (a `true` toggle, or an explicit yes above), read the i
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/config-get.sh .version main "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../.claude-plugin/plugin.json
 ```
 
-Read the printed version: when it is a version-shaped value its release tag is that value with a leading `v` (a value already starting with `v` is used unchanged), which you substitute for `DEVFLOW_REF` below — the cloud tier `git checkout`s `prflow_version` and the release tags are `v`-prefixed, so a bare version would be an unresolvable ref. Resolve the installed plugin tree — the `../../` parent of this skill's directory that the `config-get.sh` read above resolved — to its absolute path and substitute that literal for `<plugin-root>` below (the install fence takes a resolved path, not the anchor, which is not portable as an env-var value):
+Read the printed version: when it is a version-shaped value its release tag is that value with a leading `v` (a value already starting with `v` is used unchanged), which you substitute for `DEVFLOW_REF` below — the cloud tier `git checkout`s `prflow_version` and the release tags are `v`-prefixed, so a bare version would be an unresolvable ref. Resolve the installed plugin tree — the `../../` parent of this skill's directory that the `config-get.sh` read above resolved — to its absolute path and substitute it for both `<plugin-root>` occurrences. Escape any embedded `'` in either value as `'\''`.
 
 ```bash
-DEVFLOW_SRC=<plugin-root> DEVFLOW_REF=<the release tag> <plugin-root>/install.sh --apply
+DEVFLOW_SRC='<plugin-root>' DEVFLOW_REF='<the release tag>' '<plugin-root>/install.sh' --apply
 ```
 
-When the version read is empty or not version-shaped (a parse failure, or the `main` default from a missing key), omit `DEVFLOW_REF` and run the same `install.sh --apply` without it — `prflow_version` then tracks mutable `main`, so tell the user to pin it to a tag or SHA by hand.
+When the version read is empty or not version-shaped (a parse failure, or the `main` default from a missing key), omit `DEVFLOW_REF` and run the same `install.sh --apply` without it. Check the resulting `prflow_version`. If it tracks mutable `main`, tell the user to pin it to a tag or SHA.
 
-`install.sh --apply` re-runs `migrate-consumer-tier1.sh` and `scaffold-config.sh`, this run's own idempotent no-ops, so relay only its new workflow/action-installation, `<path>.prflow-new` sidecar-preservation, and `prflow_version` pin lines, including a `not downgrading` line's restart remedy. On a successful apply, tell the user to review the `.github/` diff before committing. If `install.sh` is not resolvable at the anchor or invoking it fails, report that and print the manual `install.sh --apply` command instead. None of this step's arms — a config that will not read, a declined or unavailable question, or a failed or unresolvable `install.sh` — ever fails or halts `/prflow:init`.
+Read the full installer result. Relay new workflow, action, `.prflow-new` sidecar and `prflow_version` messages, including any `not downgrading` restart remedy. Relay each vendor warning once with its recovery steps, even on failure. Report refresh as unconfirmed on failure, unavailable or incomplete output, a missing final `devflow-install: done (from …)` summary or an unclear vendor decision (vendoring, refreshing, thin install or warning). On success ask the user to review the `.github/` diff. If the installer is missing or fails, explain why and give the manual `install.sh --apply` command for retry after recovery. This optional step never fails or halts `/prflow:init`, even if the config is unreadable, the prompt is declined or unavailable, or the installer is missing or fails — with one exception: when the installer's output carries its `layout check failed:` error, the rest of this run is a deferred run, and you report the setup that finished before the installer separately.
 
 ## Then: verify the runtime dependencies are present
 
-The scaffolder needs only `jq`, but running PRFlow's skills needs more — and PyYAML is the one dependency people miss, because `/plugin install` resolves companion *plugins* and never runs `pip`. After scaffolding, run the preflight check and surface any gap:
+The scaffolder needs only `jq`, but running PRFlow's skills needs more — and PyYAML is the one dependency people miss, because `/plugin install` resolves companion *plugins* and never runs `pip`. Run the preflight check and surface any gap:
 
 ```bash
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/preflight.sh
 ```
 
-This verifies `git`, `gh`, `jq`, `python3` (>=3.11), and PyYAML, printing an actionable line per missing item. A missing `git`/`gh`/`jq`/`python3` (or a too-old `python3`) exits non-zero; a missing PyYAML is an advisory gap that still exits 0. Scaffolding already succeeded, so any gap here is one to *report*, not an init failure. Never run `pip` yourself — relay the install command and let the user run it (see "After running"). Read the result and respond per the matching branch below.
+This verifies `git`, `gh`, `jq`, `python3` (>=3.11), and PyYAML, printing an actionable line per missing item. A missing `git`/`gh`/`jq`/`python3` (or a too-old `python3`) exits non-zero; a missing PyYAML is an advisory gap that still exits 0. Any gap here is one to *report*, not an init failure. Never run `pip` yourself — relay the install command and let the user run it (see "After running"). Read the result and respond per the matching branch below.
 
 ## Then: provision the local Claude Code settings
 
@@ -320,9 +324,9 @@ The scaffolder also emits lines about the superseded config-key names. Each has 
 
 The scaffolder is add-only — it backfills keys and never renames a value, so an identifier that was correct when the config was written stays there after the thing it names is renamed.
 
-Read the config the scaffolder just reported working on, not a fixed path. Its `keeping existing <path>` / `scaffolded <path>` line names the file, and on a repository whose Tier-1 migration refused above that path is still `.devflow/config.json`. Read that file with your file-read tool and correct the one such value there is:
+Read the config the scaffolder just reported working on, not a fixed path. Its `keeping existing <path>` / `scaffolded <path>` line names the file. Read that file with your file-read tool and correct the one such value there is:
 
-- `allowed_bots`, inside whichever top-level block this config actually has — `prflow` on a migrated repository, `devflow` on one whose migration was refused above. Do not hardcode either name. An entry matching `devflow-autopilot` under `scripts/authorize-actor.sh`'s shared login rule (`lib/login_normalize.py` folds whitespace, a leading `app/`, and a trailing `[bot]`, case-insensitively) must become `prflow-implementer`. That GitHub App was renamed, and the two slugs stay distinct even normalized, so the old slug authorizes nothing.
+- `allowed_bots`, inside whichever top-level block this config actually has — `prflow` once the config keys are migrated, `devflow` before. Do not hardcode either name. An entry matching `devflow-autopilot` under `scripts/authorize-actor.sh`'s shared login rule (`lib/login_normalize.py` folds whitespace, a leading `app/`, and a trailing `[bot]`, case-insensitively) must become `prflow-implementer`. That GitHub App was renamed, and the two slugs stay distinct even normalized, so the old slug authorizes nothing.
 
 Apply it with your file-edit tool, and hold to all of these:
 
@@ -361,7 +365,7 @@ Then branch on the preflight result — the exit code plus, on exit 0, the stabl
 
 - Exit 0, final line byte-identical `devflow preflight: all dependencies present.` (no `PyYAML advisory` token) — every dependency is present; the local tier is ready to run; nothing to report.
 - Exit 0, final line carrying the `PyYAML advisory` token (`devflow preflight: required dependencies present; PyYAML advisory (see above).`) — every required tool is present but PyYAML is missing, degrading `match-deferrals.py`; relay a non-blocking note giving the fix `python3 -m pip install PyYAML` (name the package, never `-r requirements.txt`, and do not run `pip` for them).
-- Non-zero exit (a `missing required tool` or `Python 3.11+ required` gap on stderr; PyYAML alone no longer causes this) — relay it verbatim and tell the user to install the gap before running `/prflow:implement` or `/prflow:review` (do not run `pip`, and this is not an init failure — the config was still scaffolded).
+- Non-zero exit (a `missing required tool` or `Python 3.11+ required` gap on stderr; PyYAML alone no longer causes this) — relay it verbatim and tell the user to install the gap before running `/prflow:implement` or `/prflow:review` (do not run `pip`; this is not an init failure).
 
 There is no trigger label to create: in the cloud tier, `/prflow:implement` is started by commenting a bare `/prflow:implement <#>` on the issue (a native user event) — not by applying a label. The sender must be an allowed bot or an `allowed_users` collaborator with write access.
 
