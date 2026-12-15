@@ -11,6 +11,24 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## December 15, 2026
+
+- **A failed `.devflow/` to `.prflow/` migration no longer leaves PRFlow reading built-in defaults instead of your settings.** `/prflow:init` and `install.sh` now stop their setup and relay the migration's report and recovery advice, and an `install.sh` dry run no longer writes through symbolic links into your checkout. (#4261)
+- **`/prflow:help` no longer makes a repository that still keeps its settings in `.devflow/` fall back to built-in defaults.** Help saved its reports under `.prflow/`, after which PRFlow ignored `.devflow/config.json`. Help and `/prflow:optimize` now read and save only in the folder the repository uses, help reads only files that belong to the checkout it diagnoses, and it saves its reports only inside the checkout it runs in. (#4257)
+
+## December 14, 2026
+
+- **`install.sh` and `/prflow:init` warn when an install would leave a committed PRFlow plugin copy unrefreshed.** When your repository tracks the plugin only under the old `.devflow/vendor/devflow/` path, the warning says how to save local edits, rerun the installer with `DEVFLOW_VENDOR=1` to refresh it, and what to check before committing. (#4230)
+- **A resumed cloud `/prflow:implement` run points the draft pull request's run link at the resumed run.** It previously kept the earlier run's link when the link sat one empty line below `Resolves #<n>`, the layout new drafts use. (#4240)
+- **The weekly retrospective no longer loses its analysis of a large pull request on Linux.** The pull request's collected data no longer passes through a single command-line argument, which failed with `Argument list too long`. (#4245)
+
+## December 13, 2026
+
+- **`/prflow:optimize` asks for approvals in fewer prompts and fixes the links, mentions and copies its edits would leave stale.** Several approval questions can share one prompt, and closely related small fixes to one file can be one question. A proposal that removes or renames a heading or file, or corrects a false claim, also fixes each reference to it or copy of it in the repository, and the run searches again after applying your approved edits. (#4202, #4204, #4210, #4214)
+- **`/prflow:help` summarizes older installed PRFlow copies, and `/prflow:optimize` reads less and judges stale worktrees more reliably.** Help gives a count and the five newest older copies instead of listing each one. Optimize compares your memory with repository files by searching them instead of reading them whole, uses the branch's pull request state as a sign of whether a worktree is stale, and no longer takes the modification times of git's index or reflog files as signs of recent use. (#4201, #4207, #4213, #4214)
+- **`/prflow:optimize` shows what a shortened, reworded, moved or merged rule would drop.** Each such proposal lists the conditions, exceptions and defaults the new text drops or weakens. Optimize also no longer proposes deleting a config key that `/prflow:init` would add back from its config template. (#4211, #4212)
+- **`/prflow:optimize` now asks, after listing the files it changed, whether to commit and push them to a new pull request.** Without your yes the changes stay uncommitted, as before. (#4197)
+
 ## December 11, 2026
 
 - **`/prflow:story` lets a product manager record a user story as a GitHub issue through a short interview in product terms.** A developer then refines the issue with `/prflow:spec`. (#4173)

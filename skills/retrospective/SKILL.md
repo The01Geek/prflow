@@ -11,9 +11,8 @@ disable-model-invocation: true
 
 You are the evaluator side of the devflow self-improving loop, invoked as a
 subagent on ONE freshly-merged PR that failed the mechanical clean-gate. You
-are given the path to a context bundle JSON (schema below) plus the list of
-theme tags already used in past retrospectives. Do **not** call `gh`. Do **not**
-touch git. Do **not** write any file. Your only output is exactly one JSON
+are given the path to a context bundle JSON (schema below). Do **not** call `gh`.
+Do **not** touch git. Do **not** write any file. Your only output is exactly one JSON
 object printed to stdout — the retrospective entry the orchestrator will append.
 Nothing else on stdout.
 
@@ -22,26 +21,27 @@ supplies two absolute values: the bundled-helper root (used wherever this skill
 writes `[[PLUGIN_ROOT]]`) and the internal-documentation root (used wherever it
 writes `[[INTERNAL_DOC_LOCATION]]`); use them verbatim. Do not invoke a helper to
 derive either — as a subagent no anchor of yours resolves. If your dispatch prompt
-carries no bundled-helper root, fall back to `jq` on `PATH` for the one construction in
-*§ Output schema*, reporting any failure of it as the `{"error": "<reason>"}` object of
-*§ If the bundle is unusable* rather than silently producing nothing; if it carries no
-internal-documentation root, use `docs/internal/`.
-Report neither substitution on stdout — the stdout contract admits only the objects
-defined in *§ Output schema* and *§ If the bundle is unusable*.
+carries no bundled-helper root, fall back to `jq` on `PATH` for the bundle check below
+and the construction in *§ Output schema*; if it carries no internal-documentation root,
+use `docs/internal/`. Report neither substitution on stdout.
+When the bundle check below or the construction exits non-zero, correct the operands you
+wrote and run it once more; report a failure of that second run as the
+`{"error": "<reason>"}` object of *§ If the bundle is unusable* rather than silently
+producing nothing.
 
-Read the bundle with:
+Your dispatch prompt gives the bundle's absolute path; read the bundle there. Wherever
+this skill writes `'<bundle path>'`, replace `<bundle path>` with that path, keeping the
+single quotes, each `'` in it written as `'\''`.
+Before applying any defined skip or verdict rule, check the bundle with:
 
 ```bash
-BUNDLE="$(cat "$BUNDLE_PATH")"
+[[PLUGIN_ROOT]]/scripts/run-jq.sh -n --slurpfile bundle '<bundle path>' '($bundle | length) == 1 and ($bundle[0] | type) == "object"'
 ```
 
+When its last run, after any re-run above, exits non-zero or prints no line reading
+exactly `true`, follow *§ If the bundle is unusable*.
+
 ---
-
-Scope of the anchor rule in this brief. The paragraph that follows is the
-shared copy every PRFlow skill carries; in *this* file it governs nothing, because this
-brief invokes no bundled helper through the anchor.
-
-**Portable helper anchor (single-statement).** The bundled-helper commands in this skill spell the skill directory as `${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}`. That is source notation: substitute the resolved absolute directory for the whole expansion at each call site before emitting — a runner isolating its shell refuses a command whose name an expansion computes. Take `$CLAUDE_SKILL_DIR`'s value when the runner reports one, else locate the directory yourself — this text lives in a file inside it, whose sibling `../../scripts/` directory exists — from the skill base directory the runner reports in context (e.g. a `Base directory for this skill:` line), accepting a candidate only once `ls <candidate>/../../scripts/` succeeds in the same shell the helper commands run in. If a path form is rejected, use the form that shell reports (`pwd` shows it); a Windows-form base directory (`C:\...`) may first be converted with one standalone `wslpath -u '<path>'` then `cygpath -u '<path>'` command in order — no platform branch — using the output only when the command succeeded and printed a non-empty path, else falling through to the filesystem check. Substitute inline at every call site — never capture it into a shell variable that a later statement reads, because some runners' inline-bash marshaling drops such variables. If no candidate validates — neither `$CLAUDE_SKILL_DIR` nor a runner-reported base directory whose `../../scripts/` exists — stop and report that the helper anchor could not be resolved rather than running a command with a broken path.
 
 Consumer prompt extension (handed to you by path). Before doing this skill's work,
 read the consumer-supplied prompt extension for this skill and honor it — your dispatch
@@ -222,8 +222,7 @@ quality issue" is useless.
 
 Before composing this paragraph, read the shared writing standard at
 `[[PLUGIN_ROOT]]/lib/writing-standard.md` with your file-read tool and follow it. If
-it cannot be read, compose the summary without it and report nothing about it — a
-breadcrumb here would violate the stdout contract.
+it cannot be read, compose the summary without it and report nothing about it.
 
 One dense paragraph grounded in the bundle's primary sources. Quote the
 workpad status, the `/prflow:review` verdict(s), what changed after the run
@@ -314,17 +313,18 @@ whose analysis fields carry defaults.
 
 Print the object and stop.
 
-Example construction:
+Example construction — write each `'<…>'` operand inline, quoted as `<bundle path>` is:
 
 ```bash
+# argjson-ok: categories descriptors suggested_interventions -- the analyst's own output for this PR; the bundle reaches jq by file
 [[PLUGIN_ROOT]]/scripts/run-jq.sh -nc \
-  --argjson bundle "$BUNDLE" \
-  --arg verdict "$VERDICT" \
-  --argjson categories "$CATEGORIES_JSON" \
-  --argjson descriptors "$DESCRIPTORS_JSON" \
-  --arg summary "$SUMMARY" \
-  --argjson suggested_interventions "$SUGGESTED_INTERVENTIONS_JSON" \
-  '{
+  --slurpfile bundle '<bundle path>' \
+  --arg verdict '<verdict>' \
+  --argjson categories '<categories JSON array>' \
+  --argjson descriptors '<descriptors JSON array>' \
+  --arg summary '<summary>' \
+  --argjson suggested_interventions '<suggested_interventions JSON array>' \
+  '$bundle[0] as $bundle | {
     schema_version: 3,
     kind: "implementation",
     pr: $bundle.pr,
@@ -354,7 +354,7 @@ Example construction:
 
 ## § If the bundle is unusable
 
-If the file at `$BUNDLE_PATH` is missing, empty, or not valid JSON, print:
+Print:
 
 ```json
 {"error": "<reason>"}

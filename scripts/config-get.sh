@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# Read a value from .prflow/config.json — PRFlow's single config resolver.
+# Read a value from .prflow/config.json — PRFlow's single config resolver — or, with
+# --state-dir, print the state directory it would read.
 #
 # Usage: config-get.sh [--scalar] KEY [DEFAULT] [CONFIG_FILE]
 #        config-get.sh --presence KEY [CONFIG_FILE]
+#        config-get.sh --state-dir ROOT
+#   --state-dir  prints the state directory lib/resolve-state-dir.sh selects for ROOT,
+#                existing or not, and reads no config file.
 #   KEY          dot-path like .docs.internal or .prflow.workpad_marker
 #                (leading dot optional). Arbitrary nesting depth supported —
 #                the path is split on dots and walked through nested objects.
@@ -46,12 +50,13 @@
 # lib/config-source.sh delegates here.
 #
 # Exit codes:
-#   0  value (or default) printed to stdout
+#   0  value (or default), or the --state-dir path, printed to stdout
 #   1  key not found and no default given. NOT reached for one of the five
 #      telemetry gates enrolled in the issue-#2035 master switch: when
 #      telemetry.enabled is the JSON boolean false, such a key's miss path
 #      prints `false` and exits 0 whether or not a default was given.
-#   2  bad arguments, missing `python3`, or JSON parse error
+#   2  bad arguments, missing `python3`, JSON parse error, or (--state-dir) an
+#      unsourceable resolver
 
 set -euo pipefail
 
@@ -60,7 +65,8 @@ set -euo pipefail
 # is present. Sourced rather than reimplemented so this resolver and every other
 # shell reader answer identically; a partially-copied deployment without the
 # sibling falls back to the canonical name with a breadcrumb rather than aborting
-# under `set -e` (the same guarded-source discipline lib/resolve-jq.sh uses).
+# under `set -e` (the same guarded-source discipline lib/resolve-jq.sh uses);
+# --state-dir instead exits 2.
 # Self-directory anchor. `dirname` is NOT one of the tools lib/preflight.sh
 # guarantees, and under `set -e` its failing command substitution aborts the read
 # before a caller default is emitted — so this uses the dirname-free spelling of
@@ -68,14 +74,32 @@ set -euo pipefail
 # prove (a variable assigned by a `case` cannot be resolved by that scanner, so an
 # edge built from one reads as a repo-root escape). `cd`/`pwd` are bash builtins.
 _CONFIG_GET_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
+_STATE_RESOLVER=1
 # shellcheck source=../lib/resolve-state-dir.sh
 if [ -f "$_CONFIG_GET_DIR/../lib/resolve-state-dir.sh" ] \
    && . "$_CONFIG_GET_DIR/../lib/resolve-state-dir.sh" \
    && type prflow_state_dir >/dev/null 2>&1; then
     :
 else
-    echo "config-get.sh: resolve-state-dir.sh not found or not sourceable from ../lib — using the canonical .prflow/ with no transitional fallback" >&2
+    _STATE_RESOLVER=0
+    [ "${1:-}" = "--state-dir" ] || echo "config-get.sh: resolve-state-dir.sh not found or not sourceable from ../lib — using the canonical .prflow/ with no transitional fallback" >&2
     prflow_state_dir() { printf '%s' "${1:-}/.prflow"; }
+fi
+
+# --state-dir ROOT: print the state directory the resolver selects for ROOT and read no config.
+# It must stay above the ancestor-config check and every config read; a stub answer exits 2.
+if [ "${1:-}" = "--state-dir" ]; then
+    if [ "$_STATE_RESOLVER" -ne 1 ]; then
+        echo "config-get.sh: --state-dir: resolve-state-dir.sh not found or not sourceable from ../lib" >&2
+        exit 2
+    fi
+    if [ "$#" -ne 2 ] || [ -z "$2" ]; then
+        echo "config-get.sh: usage: config-get.sh --state-dir ROOT (needs one non-empty ROOT)" >&2
+        exit 2
+    fi
+    prflow_state_dir "$2"
+    printf '\n'
+    exit 0
 fi
 
 # Nested-repository detection (issue #12): a resolved root with no .prflow/ under an

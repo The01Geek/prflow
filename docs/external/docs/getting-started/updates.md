@@ -55,7 +55,7 @@ DEVFLOW_REF=<newer-ref> bash devflow-install.sh --apply
 ```
 
 <Note>
-  **An upgrade is a dry run by default.** The first command writes nothing to your repository. It prints the full plan and a unified diff of the bytes the upgrade would change, working against a sandbox copy. The diff leaves out the ephemeral `tmp/` scratch folder and the vendored plugin tree under each state directory (`.prflow/` and the older `.devflow/`), and if it meets a file it cannot open — a dangling symlink or a path the platform cannot read — it lists that file as an `UNREADABLE` row and adds a line counting how many could not be compared, instead of stopping. Nothing reaches the repository until you re-run with `--apply`.
+  **An upgrade is a dry run by default.** The first command writes nothing to your repository. If the layout migration cannot complete, it stops with `layout check failed: …`. When it completes, it prints the full plan and a unified diff of the bytes the upgrade would change, working against a sandbox copy. The diff leaves out the ephemeral `tmp/` scratch folder and the vendored plugin tree under each state directory (`.prflow/` and the older `.devflow/`), and if it meets a file it cannot open — a dangling symlink or a path the platform cannot read — it lists that file as an `UNREADABLE` row and adds a line counting how many could not be compared. Nothing reaches the repository until you re-run with `--apply`.
 
   A first-time install is different. With no PRFlow files present, the installer applies immediately. Pass `--dry-run` to force a preview there too.
 </Note>

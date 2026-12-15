@@ -117,7 +117,7 @@ Nothing here is committed for you. Initialization creates no Git commit on any p
 
 Initialization is also where a repository that predates the PRFlow rename is moved to the current layout. Before it scaffolds anything, the skill checks whether the repository still keeps its state in `.devflow/` and, if so, runs the migration.
 
-The migration moves the state directory, the vendored plugin path, the configuration keys and the workflow bodies that name them. All of those move together or not at all. If any precondition fails, the migration refuses and leaves the repository byte-for-byte unchanged, then reports what blocked it. Initialization continues either way.
+The migration moves the state directory, the vendored plugin path, the configuration keys and the workflow bodies that name them. If any precondition fails, the migration refuses, leaves the repository byte-for-byte unchanged and reports what blocked it. Whenever the migration does not finish cleanly, for this or any other reason, and whenever the installer that initialization runs stops at its layout check, initialization stops setting up: it relays the report, names the setup it skipped, and still runs the dependency check. Resolve the blocker and run `/prflow:init` again.
 
 Read [Migrate from DevFlow](/docs/getting-started/migrate-from-devflow) before you review that larger diff.
 

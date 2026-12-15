@@ -26,13 +26,13 @@
 # precondition for ALL FOUR members is checked before anything is written, and a
 # single unsatisfiable member refuses the whole set, leaving the repository
 # byte-identical. That inversion is the acceptance criterion, not an oversight — do
-# not "fix" it into log-and-continue. The REPORT stays best-effort: it never stops
-# the caller, which keeps `/prflow:init`'s standing nothing-blocks-init ethos intact
-# (init reads this helper's report and carries on either way).
+# not "fix" it into log-and-continue. Both callers stop on this helper's result:
+# `install.sh` ends before its own writes on any exit status but 0, and `/prflow:init`
+# defers the rest of its setup on anything but exit 0 with a clean outcome line.
 #
 # Usage: migrate-consumer-tier1.sh [--apply] [--pin REF] [TARGET_REPO_ROOT]
 #   (no flag)   PREVIEW: classify, plan, validate, and report. Writes NOTHING.
-#   --apply     perform the migration, or refuse and change nothing.
+#   --apply     perform the migration, or refuse.
 #   --pin REF   the ref to stamp into the migrated version pin. REQUIRED for
 #               --apply when the pin member applies: a migrated tree against a
 #               pre-rename pin vendors a plugin that resolves the superseded
@@ -48,7 +48,10 @@
 #
 # Exit codes:
 #   0  migrated, or a no-op (already migrated / not a consumer), or a clean preview
-#   1  REFUSED — a member could not be applied; the repository is unchanged
+#   1  REFUSED — the REFUSED line names why (for example a commit journal, a blocked
+#      member, or a mid-commit write failure, including one whose rollback is incomplete).
+#      An uncaught error also exits 1, with a traceback and no REFUSED line, even after
+#      a completed commit.
 #   2  bad arguments, or a prerequisite (python3, the rename map) is unavailable
 set -euo pipefail
 
@@ -82,6 +85,30 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TARGET_ROOT" ] || TARGET_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
+# A journal outranks every other classification and every prerequisite: it means a
+# commit window did not finish cleanly, and nothing on disk says how far it got.
+JOURNAL_PATH="$TARGET_ROOT/.prflow.migrate-journal"
+if [ -e "$JOURNAL_PATH" ] || [ -L "$JOURNAL_PATH" ]; then
+  log "REFUSED a previous run left a commit journal at $JOURNAL_PATH — that run did not finish cleanly, so this tree is in an unknown state. Inspect the tree against the listed steps, finish or undo by hand whatever is half-done, delete the journal, then re-run."
+  exit 1
+fi
+
+# CLASSIFY IN BASH, BEFORE requiring anything. A repository with no superseded state
+# directory has nothing to migrate, and that answer must not depend on python3 or on the
+# rename map being readable: a FIRST-TIME install on a python3-less host would otherwise
+# be refused here. `[ -d ]` is the whole test, and it is a shell builtin.
+if [ ! -d "$TARGET_ROOT/.devflow" ]; then
+  if [ -d "$TARGET_ROOT/.prflow" ]; then
+    log "ALREADY MIGRATED $TARGET_ROOT/.prflow is present and no superseded .devflow/ remains; nothing was changed."
+  else
+    log "NOTHING TO MIGRATE no state directory at $TARGET_ROOT/.devflow or $TARGET_ROOT/.prflow — this is a first-time install, not an un-migrated consumer."
+  fi
+  exit 0
+fi
+
+[ -f "$RENAME_MAP" ] || die "rename map not found at $RENAME_MAP (is the plugin install complete?)"
+command -v python3 >/dev/null 2>&1 || die "python3 is required to migrate; nothing was changed."
+
 # Resolve the pin from this plugin's own manifest when asked. An explicit --pin still
 # wins; a manifest that cannot be read leaves PIN empty, and the validate stage then
 # refuses the whole set rather than stamping a guess.
@@ -102,28 +129,10 @@ if isinstance(version, str) and version:
   fi
 fi
 
-# CLASSIFY IN BASH, BEFORE requiring anything. A repository with no superseded state
-# directory has nothing to migrate, and that answer must not depend on python3 or on the
-# rename map being readable: a FIRST-TIME install on a python3-less host would otherwise
-# be refused here, and install.sh's shared fate would then skip the workflow copy loop
-# for a repository that never needed migrating at all. `[ -d ]` is the whole test, and it
-# is a shell builtin.
-if [ ! -d "$TARGET_ROOT/.devflow" ]; then
-  if [ -d "$TARGET_ROOT/.prflow" ]; then
-    log "ALREADY MIGRATED $TARGET_ROOT/.prflow is present and no superseded .devflow/ remains; nothing was changed."
-  else
-    log "NOTHING TO MIGRATE no state directory at $TARGET_ROOT/.devflow or $TARGET_ROOT/.prflow — this is a first-time install, not an un-migrated consumer."
-  fi
-  exit 0
-fi
-
-[ -f "$RENAME_MAP" ] || die "rename map not found at $RENAME_MAP (is the plugin install complete?)"
-command -v python3 >/dev/null 2>&1 || die "python3 is required to migrate; nothing was changed."
-
 # The whole plan/validate/stage/commit engine. Kept in one python program because
 # every step reads or writes structured data and the commit needs a rollback
 # journal — expressing that in shell would fragment the one decision this helper
-# exists to make. Bash owns only argument parsing and the exit code.
+# exists to make.
 PRFLOW_MIGRATE_TIER1_PY='
 import json, os, re, shutil, sys
 sys.stdout.reconfigure(newline="\n")
@@ -195,14 +204,6 @@ def stale(text):
 # ---------------------------------------------------------------- 1. classify
 old_present = os.path.isdir(OLD_DIR)
 new_present = os.path.exists(NEW_DIR) or os.path.islink(NEW_DIR)
-
-if os.path.exists(JOURNAL):
-    say("REFUSED a previous run left a commit journal at " + JOURNAL
-        + " — it was interrupted between writes, so this tree is in an unknown"
-        + " state. Inspect it, finish or undo the listed steps by hand, delete the"
-        + " journal, then re-run.")
-    print("\n".join(report))
-    sys.exit(1)
 
 if not old_present and not new_present:
     say("NOTHING TO MIGRATE no state directory at " + OLD_DIR + " or " + NEW_DIR
@@ -286,7 +287,7 @@ if "state-dir-move" in plan:
         blockers.append("state-dir-move: " + root + " is not writable")
     if not writable(OLD_DIR):
         blockers.append("state-dir-move: " + OLD_DIR + " is not writable")
-    if os.path.exists(STAGE):
+    if os.path.lexists(STAGE):
         blockers.append("state-dir-move: a staging path already exists at " + STAGE
                         + " (a previous run left it behind) — remove it and re-run")
 
@@ -307,6 +308,10 @@ if "marketplace-source-rewrite" in plan:
 if "version-pin-advance" in plan:
     if not writable(cfg_path):
         blockers.append("version-pin-advance: " + cfg_path + " is not writable")
+    if os.path.lexists(cfg_path + ".migrate-tmp"):
+        blockers.append("version-pin-advance: a temporary path already exists at "
+                        + cfg_path + ".migrate-tmp (a previous run left it behind)"
+                        + " — remove it and re-run")
     if mode == "apply" and not pin:
         blockers.append("version-pin-advance: no --pin ref was supplied. Migrating the"
                         + " tree while leaving the pin on a pre-rename ref would vendor a"
@@ -414,8 +419,9 @@ for target, src in staged.items():
 
 # ---------------------------------------------------------------- 5. commit
 # The destructive window. Every step is recorded in a journal BEFORE it runs and
-# the journal is removed only after the last step succeeds, so a crash inside the
-# window is detectable (and refused) on the next run rather than silently half-done.
+# the journal is removed only after the last step succeeds or a rollback completes, so a
+# crash inside the window is detectable (and refused) on the next run rather than silently
+# half-done.
 done = []
 
 
@@ -425,14 +431,42 @@ def journal(step):
 
 
 def rollback():
+    failed = []
     for step, payload in reversed(done):
         try:
             if step == "move":
                 os.rename(payload[1], payload[0])
             elif step == "swap":
                 os.replace(payload[1], payload[0])
-        except Exception:
-            pass
+            elif step == "tmp":
+                try:
+                    os.remove(payload[0])
+                except FileNotFoundError:
+                    pass
+        except OSError as exc:
+            # A path inside the moved directory ends up under whichever name the
+            # directory holds once the later undos have run.
+            where, base = os.path.normpath(payload[0]), os.path.normpath(NEW_DIR)
+            if where.startswith(base + os.sep):
+                where = "<state directory>" + where[len(base):]
+            failed.append("undo " + step + " " + where + " (" + (exc.strerror or str(exc)) + ")")
+    if failed:
+        return failed
+    # The journal goes last, and only once the backups are gone: it makes the next run
+    # refuse instead of trusting a half-restored tree.
+    try:
+        shutil.rmtree(STAGE)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return ["remove " + STAGE + " (" + str(exc) + ")"]
+    try:
+        os.remove(JOURNAL)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return ["remove " + JOURNAL + " (" + str(exc) + ")"]
+    return []
 
 
 try:
@@ -464,25 +498,35 @@ try:
             new_key = RENAMES.get(key, key)
             out[new_key] = value
         out["prflow_version"] = pin
+        # Beside the config, so the replace stays within one filesystem; the rollback
+        # removes it, and the journal names the swap before it is written.
         tmp = migrated_cfg + ".migrate-tmp"
         backup = os.path.join(STAGE, "config.json.orig")
         shutil.copy2(migrated_cfg, backup)
-        with open(tmp, "w", encoding="utf-8") as fh:
+        journal("swap " + migrated_cfg)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        done.append(("tmp", (tmp,)))
+        with open(fd, "w", encoding="utf-8") as fh:
             json.dump(out, fh, indent=2)
             fh.write("\n")
-        journal("swap " + migrated_cfg)
         os.replace(tmp, migrated_cfg)
         done.append(("swap", (migrated_cfg, backup)))
 except Exception as exc:
-    rollback()
-    shutil.rmtree(STAGE, ignore_errors=True)
-    try:
-        os.remove(JOURNAL)
-    except OSError:
-        pass
-    say("REFUSED a write failed mid-commit (" + str(exc) + "); every completed step"
-        + " was undone and the repository is back at its pre-run state. Verify with"
-        + " `git status` before re-running.")
+    failed = rollback()
+    if failed:
+        if os.path.lexists(STAGE):
+            kept = (" and the staging directory at " + STAGE + ", with what remains of"
+                    + " its backups")
+        else:
+            kept = "; the staging directory at " + STAGE + " was already removed"
+        say("REFUSED a write failed mid-commit (" + str(exc) + ") and the rollback is"
+            + " incomplete: " + "; ".join(failed) + ". Kept the commit journal at "
+            + JOURNAL + kept + ". Inspect what remains, finish or undo the listed"
+            + " steps by hand, delete the journal, then re-run.")
+    else:
+        say("REFUSED a write failed mid-commit (" + str(exc) + "); every completed step"
+            + " was undone and the repository is back at its pre-run state. Verify with"
+            + " `git status` before re-running.")
     print("\n".join(report))
     sys.exit(1)
 
