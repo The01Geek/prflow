@@ -2,9 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
 # Trigger-time projection, invoked by this action after JSON validation.
-# Preserve jq defaults, output ordering, and diagnostic behavior for existing installs.
-# The migration freshness scan reads this file, including comments: keep superseded
-# config keys in bracket notation and match superseded top-level families by shape.
+# Preserve jq defaults and output ordering for existing installs.
 set -euo pipefail
 case "${CONFIG_COMMAND:-}" in
   command) REQUIRED_FAMILIES="prflow prflow_version"; TOOLS_FAMILY=prflow ;;
@@ -12,27 +10,6 @@ case "${CONFIG_COMMAND:-}" in
   *) echo "::error::read-project-config command must be command or implement"; exit 1 ;;
 esac
 ENABLED=$(echo "$CONFIG_JSON" | jq -r '.workflows.prflow // false')
-SUPERSEDED_ENABLE=$(echo "$CONFIG_JSON" | jq -r 'if (type=="object") and ((.workflows|type)=="object") and ((.workflows|has("prflow"))|not) and (.workflows|has("devflow")) then (.workflows["devflow"]|tostring) else "" end')
-case "$SUPERSEDED_ENABLE" in
-  "") : ;;
-  true)
-    echo "::error::.prflow/config.json still carries the superseded workflows[\"devflow\"] key and has no workflows.prflow, but this workflow reads workflows.prflow — so it resolves as DISABLED and every trigger silently does nothing. This is a PARTIAL upgrade: a hand-edited shipped workflow was preserved rather than refreshed, so the config-key migration was refused while this file was already refreshed. Merge any .github/workflows/*.prflow-new sidecar left beside a hand-edited workflow, then re-run install.sh --apply so the workflow read and the config key move together."
-    exit 1 ;;
-  *)
-    echo "::warning::.prflow/config.json still carries the superseded workflows[\"devflow\"] key and has no workflows.prflow. This workflow reads workflows.prflow, so it is disabled — which matches the superseded key's own value, but the key is un-migrated. Re-run install.sh --apply to migrate it." ;;
-esac
-STRAY_FAMILIES=$(echo "$CONFIG_JSON" | jq -r '
-  if type != "object" then ""
-  else
-    (keys) as $k
-    | (any($k[]; test("^prflow(_|$)"))) as $has_canon
-    | if $has_canon then ($k | map(select(test("^devflow(_|$)"))) | join(" ")) else "" end
-  end')
-if [ -n "$STRAY_FAMILIES" ]; then
-  for fam in $STRAY_FAMILIES; do
-    echo "::warning::.prflow/config.json carries the superseded top-level config key '$fam' beside a canonical prflow* family. Its keys are ignored — they resolve to their built-in defaults, so any tool grant, allowlist narrowing, or provider selection written under '$fam' silently does nothing. Run /prflow:init to migrate the Tier 1 config keys, then delete the stray '$fam' object."
-  done
-fi
 ALLOWED_BOTS=$(echo "$CONFIG_JSON" | jq -r '.prflow.allowed_bots // empty')
 if [ "$ENABLED" = "true" ] && [ -z "$ALLOWED_BOTS" ]; then
   echo "::error::prflow.allowed_bots is missing from .prflow/config.json (a pre-2.2.5 config may still use the old 'claude.allowed_bots' key — see CHANGELOG 2.2.5 migration)"
@@ -43,7 +20,7 @@ if [ "$ENABLED" = "true" ]; then
     if type != "object" then $fams | split(" ") | join(" ")
     else ($fams | split(" ")) - [keys[]] | join(" ") end')
   if [ -n "$MISSING_FAMILIES" ]; then
-    echo "::error::.prflow/config.json is missing the config key famil(ies): $MISSING_FAMILIES. If this repository still carries the superseded devflow_* names, run /prflow:init to migrate the whole Tier 1 set atomically; every read below would otherwise silently resolve to its default."
+    echo "::error::.prflow/config.json is missing the config key famil(ies): $MISSING_FAMILIES; run /prflow:init to add each missing key with its default."
     exit 1
   fi
 fi

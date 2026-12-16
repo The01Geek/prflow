@@ -79,30 +79,6 @@ jobs:
           # mirrored — it resolves a string "true" to enabled and cannot satisfy the
           # opt-in-by-default contract. A non-object `workflows` value reads disabled.
           ENABLED=$(echo "$CONFIG_JSON" | jq -r 'if ((.workflows | type) == "object") and (.workflows["prflow-retrospective"] == true) then "true" else "false" end')
-          # STRAY SUPERSEDED FAMILY DETECTION (issue #1083) — advisory, deliberately NOT
-          # gated on the enable read. A stray superseded top-level devflow* family beside
-          # a canonical prflow* family is a half-migrated config whose stray keys resolve
-          # to their `// default` everywhere. Matched by SHAPE (`^devflow(_|$)`), never
-          # spelled out — the freshness gate in scaffold-config.sh marks a workflow stale
-          # on a superseded-key literal, and a guard must not defeat another guard.
-          # `keys` (not `//`) keeps a valid-falsy stray value visible (issue #312). The
-          # superseded-key `::error::` gate the two comment-triggered config jobs carry is
-          # deliberately NOT copied: workflows["prflow-retrospective"] is a new key with no
-          # superseded devflow-era ancestor for that probe to detect.
-          STRAY_FAMILIES=$(echo "$CONFIG_JSON" | jq -r '
-            if type != "object" then ""
-            else
-              (keys) as $k
-              | (any($k[]; test("^prflow(_|$)"))) as $has_canon
-              | if $has_canon then ($k | map(select(test("^devflow(_|$)"))) | join(" ")) else "" end
-            end')
-          # Bash builtin word-splitting selects the emitted arm — no non-preflight PATH
-          # tool decides the result. One warning per stray family, naming it and the remedy.
-          if [ -n "$STRAY_FAMILIES" ]; then
-            for fam in $STRAY_FAMILIES; do
-              echo "::warning::.prflow/config.json carries the superseded top-level config key '$fam' beside a canonical prflow* family. Its keys are ignored — they resolve to their built-in defaults, so any tool grant, allowlist narrowing, or provider selection written under '$fam' silently does nothing. Run /prflow:init to migrate the Tier 1 config keys, then delete the stray '$fam' object."
-            done
-          fi
           # allowed_tools keeps only non-empty strings with no LF/CR; anything else is skipped with this warning.
           ALLOWED_TOOLS_WARNING=$(echo "$CONFIG_JSON" | jq -r --arg fam prflow '.[$fam] as $f | ($f | type) as $ft | if $f == null then empty elif $ft != "object" then "\($fam) in .prflow/config.json has JSON type \($ft), not object; no extra tool is granted from \($fam).allowed_tools" else $f.allowed_tools as $v | ($v | type) as $vt | if $v == null then empty elif $vt != "array" then "\($fam).allowed_tools in .prflow/config.json has JSON type \($vt), not array; no extra tool is granted from it" else [range($v | length) as $i | $v[$i] | select(type != "string" or . == "" or test("[\n\r]")) | "\($i) (\(type))"] | if length > 0 then "\($fam).allowed_tools in .prflow/config.json: skipped index \(join(", ")) (each entry must be a non-empty single-line string); the other entries are still granted" else empty end end end')
           if [ -n "$ALLOWED_TOOLS_WARNING" ]; then

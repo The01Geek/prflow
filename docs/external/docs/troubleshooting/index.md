@@ -28,7 +28,7 @@ Start with the first symptom you can see, then open the page that covers it.
 
 ## Report a Problem
 
-Run `/prflow:help` first. It checks your PRFlow version, setup and the failing run, tells you whether the cause is your setup or a likely PRFlow bug, and for a likely bug saves a report under the checkout's state directory (`.prflow/tmp/help/`, or `.devflow/tmp/help/` on the legacy layout) holding the version, operating system, command, local or cloud and the smallest error excerpt. For a cloud run it also saves the failed run's log in that folder, whatever the verdict. When it cannot save, it gives the verdict in chat and says what it could not save. Review the report and remove credentials, prompt text and private repository content before you share it.
+Run `/prflow:help` first. It checks your PRFlow version, setup and the failing run, tells you whether the cause is your setup or a likely PRFlow bug, and for a likely bug saves a report under the checkout's state directory (`.prflow/tmp/help/`) holding the version, operating system, command, local or cloud and the smallest error excerpt. For a cloud run it also saves the failed run's log in that folder, whatever the verdict. When it cannot save, it gives the verdict in chat and says what it could not save. Review the report and remove credentials, prompt text and private repository content before you share it.
 
 ## Related Articles
 

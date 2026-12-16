@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-"""Resolve per-subagent model overrides for the /devflow:review engine.
+"""Resolve per-subagent model overrides for the /prflow:review engine.
 
 The shared review engine (skills/review/SKILL.md) dispatches up to eight
 subagents. Operators tune each one's model via the
@@ -54,7 +54,7 @@ Usage:
 map — see `plan_phase3_roster` and the `--plan-phase3` flag help.
 
 Prints the override map as JSON to stdout, e.g.
-    {"devflow:code-reviewer": {"model": "opus"}}
+    {"prflow:code-reviewer": {"model": "opus"}}
 Prints `{}` when no dispatched subagent has an applicable override. Warnings go to
 stderr; `main()` returns 0 on any config shape, and argparse exits 2 on invalid CLI
 arguments.
@@ -146,14 +146,12 @@ def override_key_candidates(agent):
     """Accepted `agent_overrides` key spellings for one dispatched agent id.
 
     Returned in PRECEDENCE order. `agent_overrides` keys are namespaced by the
-    plugin id, and the schema accepts EVERY declared namespace for the same
-    subagent — the canonical one plus the pre-rename alias, "so an override
-    committed before the plugin rename keeps resolving". The engine dispatches
-    only the canonical spelling, so a key-equality lookup would read the
-    dispatched spelling and silently discard an alias-spelled entry that the
-    schema (whose `additionalProperties` stays false, and which enumerates both
-    spellings) declares valid. Every accepted spelling of the same leaf
-    therefore resolves to the same agent.
+    plugin id, and the schema accepts every namespace lib/plugin-identity.json
+    declares for the same subagent (the canonical plugin name plus any declared
+    alias). The engine dispatches only the canonical spelling, so a key-equality
+    lookup would silently discard an alias-spelled entry the schema declares
+    valid. Every accepted spelling of the same leaf therefore resolves to the
+    same agent.
 
     Precedence is positional and deterministic, never dict-order-dependent: the
     dispatched id's own spelling first, then the remaining accepted namespaces

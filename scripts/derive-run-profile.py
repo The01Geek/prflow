@@ -81,11 +81,9 @@ _STATUS_RE = re.compile(r"^\*\*Status:\*\*\s+(.*?)\s*$", re.MULTILINE)
 # timestamped note under a row it fails to match rather than reporting unestablished.
 _TOP_LEVEL_RE = re.compile(r"^[-*]\s+\[[ xX]\]\s+\*\*(?P<phase>[^*]+)\*\*")
 _NOTE_TS_RE = re.compile(r"^\s+-\s+(?P<h>\d{2}):(?P<m>\d{2}):(?P<s>\d{2})\s+—")
-# The cloud tier's keyed checkpoint rows, `gha:<run_id>:<run_attempt>:<stage>`, in both
-# marker spellings: a workpad mutated across the #1003 rename carries pre-rename rows
-# beside post-rename ones, and matching one spelling would scope to the wrong run.
+# The cloud tier's keyed checkpoint rows, `gha:<run_id>:<run_attempt>:<stage>`.
 _GHA_CHECKPOINT_RE = re.compile(
-    r"<!--\s*(?:pr|dev)flow:checkpoint\s+gha:(?P<run>\d+):(?P<attempt>\d+):\S+\s*-->"
+    r"<!--\s*prflow:checkpoint\s+gha:(?P<run>\d+):(?P<attempt>\d+):\S+\s*-->"
 )
 
 

@@ -7,7 +7,7 @@
 # workflow step calls it, and lib/test/run.sh drives it directly with a stubbed
 # `gh` over the full input-shape matrix.
 #
-# The required `PRFlow Review` check must encode a positively-observed APPROVE
+# The required `Devflow Review` check must encode a positively-observed APPROVE
 # for the commit under review. Everything else fails CLOSED so an un-reviewed
 # HEAD never merges (in either direction):
 #   - The engine ended in error (is_error) .................... incomplete
@@ -86,7 +86,7 @@
 #     recovered from THIS run's run-keyed `prflow:review-progress` PROGRESS
 #     comment, which carries the marker on the line after its run key plus the full
 #     report, and is the artifact step 6 looks for (the last comment whose body holds the
-#     run-keyed `<!-- prflow:review-progress run=<id>-` prefix, either spelling). Issue comments
+#     run-keyed `<!-- prflow:review-progress run=<id>-` prefix). Issue comments
 #     carry no commit_id, so scoping is by that run-keyed marker, never a historical
 #     comment. NOTE: the emitter's own comment-channel fallback — the marker-stamped
 #     body it posts when the review POST is refused — is a plain issue comment with no
@@ -395,14 +395,12 @@ fi
 # run=<RUN_ID>-<ATTEMPT> -->`, so matching the `run=<RUN_ID>-` prefix selects
 # only this run's comment(s) across attempts.
 MARKER="<!-- prflow:review-progress run=${RUN_ID}-"
-# PRFlow writes the current spelling; every artifact created before the rename carries the superseded one and no body is rewritten, so readers accept BOTH (issue #1003).
-MARKER_SUPERSEDED="<!-- devflow:review-progress run=${RUN_ID}-"
 # Same jq fail-closed posture as step 5 (and the same `-s`/`add` pagination
 # normalization — comments are also oldest-first, and >100 issue comments is the
 # realistic case on a chatty PR): a parse failure must not be read as "no
 # matching comment" and land in step 7's misdiagnosing breadcrumb.
-if ! CBODY=$(printf '%s' "$COMMENTS_JSON" | "$DEVFLOW_JQ" -rs --arg m "$MARKER" --arg s "$MARKER_SUPERSEDED" \
-          'add | map(select(((.body // "") | contains($m)) or ((.body // "") | contains($s)))) | last | (.body // "")' 2>/dev/null); then
+if ! CBODY=$(printf '%s' "$COMMENTS_JSON" | "$DEVFLOW_JQ" -rs --arg m "$MARKER" \
+          'add | map(select((.body // "") | contains($m))) | last | (.body // "")' 2>/dev/null); then
   echo "derive-review-verdict: issue-comments JSON could not be parsed (jq failed or the comments payload was not an array) — verdict unverifiable; failing closed (incomplete)." >&2
   emit incomplete false
 fi

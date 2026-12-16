@@ -17,10 +17,9 @@
 # while it is not. This detection makes that one shape LOUD; it changes no
 # resolution, so every reader returns exactly what it returned before.
 #
-# Detection only fires on the ambiguous shape: the resolved root carries NEITHER
-# `.prflow/` NOR the transitional `.devflow/`, AND a directory strictly above it
-# carries a `.prflow/`. A root that carries either name is configured and earns
-# no line, whatever its ancestors hold.
+# Detection only fires on the ambiguous shape: the resolved root carries no
+# `.prflow/`, AND a directory strictly above it carries a `.prflow/`. A root that
+# carries one is configured and earns no line, whatever its ancestors hold.
 #
 # Defines/assigns only; deliberately no set -e/-u — safe to source into a caller
 # with its own shell options.
@@ -66,7 +65,6 @@ prflow_warn_ancestor_config() {
   local root="${1:-}" reader="${2:-prflow}" remedy="${3:-}" ancestor
   [ -n "$root" ] || return 0
   [ -d "${root}/.prflow" ] && return 0
-  [ -d "${root}/.devflow" ] && return 0
   ancestor="$(prflow_ancestor_config_dir "$root")"
   [ -n "$ancestor" ] || return 0
   [ -n "$remedy" ] || remedy="this reader has no explicit override — run it from the repository that owns the config"

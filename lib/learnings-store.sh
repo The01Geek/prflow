@@ -249,11 +249,11 @@ _dls_staged_files() {  # $1 dir — every regular file beneath it, one per line
 }
 
 # First open pull request whose head branch is a retired state branch, as `<n> <branch>`;
-# rc 1 when the query fails. Both prefixes: lib/rename-map.json `retrospective-state-branch`.
+# rc 1 when the query fails.
 _dls_open_state_pr() {  # $1 root
   local out _l
   out="$(cd "$1" && "$DEVFLOW_GH" api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100" \
-    --jq '.[] | select((.head.ref | startswith("prflow/learnings-")) or (.head.ref | startswith("devflow/learnings-"))) | "\(.number) \(.head.ref)"')" || return 1
+    --jq '.[] | select(.head.ref | startswith("prflow/learnings-")) | "\(.number) \(.head.ref)"')" || return 1
   while IFS= read -r _l; do
     case "${_l%% *}" in ''|*[!0-9]*) continue ;; esac
     printf '%s\n' "$_l"; return 0

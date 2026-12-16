@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
 # Add an early-acknowledgement reaction to the comment/issue that fired a
-# /devflow:* command, so the requester sees the trigger was picked up well
+# /prflow:* command, so the requester sees the trigger was picked up well
 # before the heavy claude-code-action job spins up.
 #
 # Called from the `gate` job of devflow.yml and devflow-implement.yml, right

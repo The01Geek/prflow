@@ -48,7 +48,7 @@ skipped: 0
 Below that, sections appear only when they have content: the patterns found this run, patterns that regressed after being fixed, the filing queue, patterns a cap withheld, the scan-window notes, issues filed, patterns skipped by cooldown and any blockers.
 
 <Note>
-  The report still carries the product's former name in its heading. It is the same report. See [Migrate From DevFlow](/docs/getting-started/migrate-from-devflow).
+  The report still carries the product's former name in its heading. It is the same report.
 </Note>
 
 When there is nothing new, the run says so and stops:

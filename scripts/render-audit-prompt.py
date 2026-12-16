@@ -55,9 +55,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# State-directory resolution (issue #1002): canonical .prflow/, with the LOUD
-# transitional fallback to a superseded .devflow/ when only that one is present.
-# lib/ sits beside scripts/ in both the source repo and a vendored
+# State-directory resolution. lib/ sits beside scripts/ in both the source repo and a vendored
 # .prflow/vendor/prflow/ tree, so this import path holds on every tier.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 # Nested-repository detection (issue #12): a resolved root with no .prflow/ under
@@ -128,11 +126,7 @@ def _repo_root() -> str | None:
 
 def return_path(slug: str) -> str:
     """The auditor's return file, ``.prflow/tmp/spec/<slug>/issue-audit-<slug>.md``
-    under the working directory; a slug ``_kebab_slug`` refuses raises ``RenderError``.
-
-    Never resolve the superseded ``.devflow/`` fallback here: the spec run deletes
-    and reads this literal ``.prflow/`` path, so a different directory would hide
-    the auditor's return."""
+    under the working directory; a slug ``_kebab_slug`` refuses raises ``RenderError``."""
     try:
         _kebab_slug(slug)
     except argparse.ArgumentTypeError as exc:
@@ -199,7 +193,7 @@ def _default_extension_path() -> Path:
     # genuinely INSIDE a repo (safe.directory / dubious-ownership), or be absent,
     # so don't assert "not in a git repo" — report that the root could not be
     # resolved.
-    if not (cwd / ".prflow").is_dir() and not (cwd / ".devflow").is_dir():
+    if not (cwd / ".prflow").is_dir():
         sys.stderr.write(
             f"render-audit-prompt.py: could not resolve a git repo root and no "
             f".prflow/ at {str(cwd)!r}; falling back to a cwd-anchored default "

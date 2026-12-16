@@ -70,9 +70,8 @@ _DEVFLOW_TELEMETRY_PUSH_TRIES=4
 # That is true — and genuinely reassuring — on the LOCAL tier, where the ref survives and the
 # next persist carries it. It is FALSE on an ephemeral CI runner: the checkout is destroyed at
 # teardown, so on a read-only/fork-PR token, a missing permission, or an auth failure the run's
-# records are LOST, not retained. Issue #441 made that path more reachable, not less (it removed
-# the `source == "review"` skip, so standalone /devflow:review runs — which execute under the
-# deliberately read-only review profile — now reach it routinely). A breadcrumb that reassures
+# records are LOST, not retained. Issue #441 made that path more reachable by removing the
+# `source == "review"` skip. A breadcrumb that reassures
 # an operator their data is safe when it is already gone is worse than no breadcrumb, so append
 # the truth for the environment we are actually in. Keyed on GITHUB_ACTIONS: a run-scoped
 # observable, no new tool dependency.

@@ -201,13 +201,11 @@ RETURN_SPLICED = ('dispatch_mode', 'diff_produced_at_head', 'checklist')
 PASS_ROW_KEYS = ('id', 'verification_mode', 'claim_signature', 'verdict', 'severity',
                  'reused_from_iter_prev', 'reused_from_iter')
 
-# Harness-instruction files (issue #851 AC8): the harness loads a nested CLAUDE.md/AGENTS.md
-# as instructions when any file in its subtree is read, and every path under a .claude/
-# directory is a harness-owned instruction surface. Materializing PR-authored copies verbatim
-# would instruct every agent that reads the view, so they are stored under a `.src` suffix and
-# mapped in the inventory: the harness loads none of them, and a claim about them still reads
-# their bytes.
-HARNESS_INSTRUCTION_BASENAMES = frozenset(('CLAUDE.md', 'AGENTS.md'))
+# Harness-instruction file names (issue #851 AC8), casefolded. Never store one under its own name in
+# a view: the PR-authored copy could then load as an agent's instructions. Never compare with
+# lower(): it keeps the long s in `AGENT\u017f.md`, so that name would be stored as is.
+HARNESS_INSTRUCTION_BASENAMES = frozenset(
+    name.casefold() for name in ('CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md'))
 SRC_SUFFIX = '.src'
 # git ls-tree/cat-file mode octets for the entry kinds the view records-but-never-materializes.
 GIT_MODE_SYMLINK = '120000'
@@ -1625,12 +1623,11 @@ def cmd_brief(args):
 
 
 def _is_harness_instruction(path):
-    """True for a harness-instruction file (issue #851 AC8): a CLAUDE.md / AGENTS.md at any
-    depth, or any path under a `.claude/` directory at any depth."""
-    parts = path.split('/')
-    if parts[-1] in HARNESS_INSTRUCTION_BASENAMES:
-        return True
-    return '.claude' in parts[:-1]
+    """True for a harness-instruction file (issue #851 AC8), in any letter case: a
+    HARNESS_INSTRUCTION_BASENAMES name at any depth, or any path under a `.claude/` directory at
+    any depth."""
+    *folders, name = path.casefold().split('/')
+    return name in HARNESS_INSTRUCTION_BASENAMES or '.claude' in folders
 
 
 def _stored_view_rel(path):
@@ -1943,12 +1940,11 @@ def _remove_created(stop, folders):
 def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
     """Materialize a commit-bound source view (issue #851) for engine setup: a run-scoped
     directory of blobs from `git ls-tree`/`git cat-file` plus an `inventory.json` manifest.
-    Harness-instruction files (CLAUDE.md/AGENTS.md at any depth, any path under a `.claude/`
-    dir) are stored under a `.src` suffix; symlink, submodule and Git LFS pointer entries are
-    recorded, never followed. Fails closed on producer errors (including an unavailable
-    commit, failed read, partial write or unsafe repository path) and never executes, imports
-    or sources the materialized bytes or updates the index. Callers supply an isolated scratch
-    run directory; the producer does not validate its ancestors."""
+    Harness-instruction files (_is_harness_instruction) are stored under a `.src` suffix; symlink,
+    submodule and Git LFS pointer entries are recorded, never followed. Fails closed on producer
+    errors (including an unavailable commit, failed read, partial write or unsafe repository path)
+    and never executes, imports or sources the materialized bytes or updates the index. Callers
+    supply an isolated scratch run directory; the producer does not validate its ancestors."""
     commit, why = _pin_commit(commit_arg, pr, root)
     if not commit:
         raise Stop('view-commit', f'commit {commit_arg!r} is unavailable: {why}')

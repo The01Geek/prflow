@@ -119,9 +119,7 @@ def _validate_skill(name: str) -> None:
 def _git_root() -> str:
     """The repo root the fallback branch anchors on, like
     ``load-prompt-extension.sh``'s fallback: ``git rev-parse --show-toplevel``, else the
-    cwd. (The ladder additionally reads a superseded ``.devflow/`` when no ``.prflow/``
-    exists; this detector composes the canonical ``.prflow/`` root only — inert on any
-    tree that carries ``.prflow/``, including the cloud implement tier.)"""
+    cwd."""
     try:
         out = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
@@ -139,8 +137,7 @@ def _git_root() -> str:
 
 def _resolve_ext_dir(root_arg: str | None, skill: str) -> str:
     """Resolve the extension DIRECTORY the way ``load-prompt-extension.sh`` does, so the
-    detector and the delivery channel read the same root (AC8) — see ``_git_root`` for
-    the one canonical-vs-transitional caveat on the git-root fallback.
+    detector and the delivery channel read the same root (AC8).
 
     Precedence, honoring the DEVFLOW_* convention (honored when set and non-empty):
     an explicit ``--root``, else ``DEVFLOW_PROMPT_EXTENSION_ROOT``. Either names the

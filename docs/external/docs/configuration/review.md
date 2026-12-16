@@ -70,13 +70,10 @@ The other `prflow_runner` settings — provider and allowed-tool — were remove
 This tier has been decommissioned and removed from PRFlow. A fresh install ships none of its workflow files. If your repository installed PRFlow long ago, your own tree may still carry those workflow files, and while they remain they still run.
 
 <Warning>
-  While those files remain and the review toggle is true, the withdrawn tier keeps running. It triggers on pull-request events, calls a reusable workflow with inherited secrets, checks out the pull request's own code and applies no check on who started the run. Remove it unless you have a specific reason to keep it.
+  While those files remain, the withdrawn tier can keep running. It triggers on pull-request events, calls a reusable workflow with inherited secrets, checks out the pull request's own code and applies no check on who started the run. Remove it unless you have a specific reason to keep it.
 </Warning>
 
-To remove it, delete the workflow files your tree still carries and set the review toggle to `false` under whichever spelling your config carries:
-
-- Delete `.github/workflows/devflow-review.yml`, `.github/workflows/devflow-runner.yml` and `.github/workflows/telemetry-push.yml`.
-- Set `workflows["prflow-review"]` to `false` in `.prflow/config.json`.
+To remove it, delete `.github/workflows/devflow-review.yml`, `.github/workflows/devflow-runner.yml` and `.github/workflows/telemetry-push.yml`.
 
 <Warning>
   One step is yours, and no installer can do it. Remove the `Devflow Review` context from every branch protection rule or ruleset that requires it. If you leave it required, every later pull request waits forever on a check that nothing will report.

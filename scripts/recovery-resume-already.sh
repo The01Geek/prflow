@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# recovery-resume-already.sh COMMENTS_JSON_FILE AUDIT_MARKER AUDIT_MARKER_SUPERSEDED \
-#                            ATTEMPT_MARK RUN_URL — pure per-run resume-idempotency
+# recovery-resume-already.sh COMMENTS_JSON_FILE AUDIT_MARKER UNUSED ATTEMPT_MARK RUN_URL
+#                            — pure per-run resume-idempotency
 # scan for the Spot-reclaim recovery job (issue #261, AC51: at most one resume per
 # run attempt). Reads the issue's comments (a JSON array of `{body}` objects, the
 # `gh api .../comments` shape) from a file and decides whether a resume was ALREADY
@@ -13,7 +13,7 @@
 #   (a) this recovery job's own run-attempt-bound marker (ATTEMPT_MARK) appears in
 #       any comment body; OR
 #   (b) the in-job stall backstop already posted a resume for THIS run — a comment
-#       whose FIRST line is the audit marker (either spelling) AND whose body carries
+#       whose FIRST line is the audit marker AND whose body carries
 #       this run's RUN_URL. Requiring RUN_URL to sit INSIDE an audit-marker comment
 #       is what avoids a false match against the workpad, whose Run: line also carries
 #       the URL.
@@ -27,7 +27,8 @@ set -uo pipefail
 
 file="${1-}"
 marker="${2-}"
-marker_superseded="${3-}"
+# $3 is unused: it keeps ATTEMPT_MARK and RUN_URL where a workflow from another
+# release passes them, since workflows and this helper are upgraded separately.
 attempt_mark="${4-}"
 run_url="${5-}"
 
@@ -41,12 +42,12 @@ if [ -z "$file" ] || [ ! -f "$file" ]; then
   exit 0
 fi
 
-n="$("$DEVFLOW_JQ" --arg m "$marker" --arg s "$marker_superseded" --arg a "$attempt_mark" --arg u "$run_url" '
+n="$("$DEVFLOW_JQ" --arg m "$marker" --arg a "$attempt_mark" --arg u "$run_url" '
   [ .[]
     | select(
         ((.body // "") | contains($a))
         or (
-          (((.body // "") | gsub("\r"; "") | split("\n")[0]) as $f | ($f == $m or $f == $s))
+          (((.body // "") | gsub("\r"; "") | split("\n")[0]) == $m)
           and ((.body // "") | contains($u))
         )
       )

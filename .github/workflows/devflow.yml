@@ -22,7 +22,7 @@ permissions:
 jobs:
   config:
     if: |
-      github.event_name == 'issue_comment' && (contains(github.event.comment.body, '/prflow:review') || contains(github.event.comment.body, '/devflow:review') || contains(github.event.comment.body, '/prflow:pr-description') || contains(github.event.comment.body, '/devflow:pr-description')) && !contains(github.event.comment.body, '@claude') && !contains(github.event.comment.body, '/prflow:implement') && !contains(github.event.comment.body, '/devflow:implement')
+      github.event_name == 'issue_comment' && (contains(github.event.comment.body, '/prflow:review') || contains(github.event.comment.body, '/prflow:pr-description')) && !contains(github.event.comment.body, '@claude') && !contains(github.event.comment.body, '/prflow:implement')
     runs-on: ${{ vars.DEVFLOW_LIGHT_RUNNER && (startsWith(vars.DEVFLOW_LIGHT_RUNNER, '[') && fromJSON(vars.DEVFLOW_LIGHT_RUNNER) || format(vars.DEVFLOW_LIGHT_RUNNER, github.run_id)) || (vars.DEVFLOW_RUNNER && (startsWith(vars.DEVFLOW_RUNNER, '[') && fromJSON(vars.DEVFLOW_RUNNER) || format(vars.DEVFLOW_RUNNER, github.run_id)) || 'ubuntu-latest') }}
     outputs:
       enabled: ${{ steps.extract.outputs.enabled }}
@@ -92,9 +92,8 @@ jobs:
           emit false  # fail-OPEN default: manual review proceeds unless we prove auto is in-flight
 
           # Route body detection through the SAME shared standalone-command
-          # detector the resolver uses (vendored above), so a quoted/documented
-          # /devflow:review mention neither dedupes nor posts a suppression
-          # notice, and the trigger gate and this matcher cannot drift (#321).
+          # detector the resolver uses (vendored above), so the trigger gate and
+          # this matcher cannot drift (#321).
           # The detector is markdown-aware and fires only on a command that is
           # the sole content of its own line; it emits `command=<token>` on
           # stdout. First-match-wins is preserved by the detector's
@@ -163,13 +162,12 @@ jobs:
             exit 0
           fi
 
-          # Signal 1: an in-flight review check on THIS exact HEAD (the current
-          # `PRFlow Review` name, or the superseded `Devflow Review` on an older head).
+          # Signal 1: an in-flight `Devflow Review` check (the retained tier's) on THIS exact HEAD.
           # A query failure stays fail-open (IC=0 → not suppressed) but is
           # surfaced as a ::warning:: so a permanently-failing signal is
           # distinguishable from "no auto run existed".
           if RAW_IC=$(gh api --paginate "repos/$REPO/commits/$HEAD/check-runs" \
-                 --jq '.check_runs[] | select((.name=="PRFlow Review" or .name=="Devflow Review") and (.status=="queued" or .status=="in_progress")) | .id' \
+                 --jq '.check_runs[] | select(.name=="Devflow Review" and (.status=="queued" or .status=="in_progress")) | .id' \
                  2>/dev/null); then
             IC=$(printf '%s' "$RAW_IC" | grep -c . || true)
           else
@@ -225,12 +223,8 @@ jobs:
           # signal already fired, so the override is applied HERE to IC/IR too.
           # Marker literal coupled with the helper's BACKSTOP_MARKER and
           # scripts/request-review-backstop.sh (pinned in lib/test/).
-          # BOTH marker spellings are matched (issue #1003): a resume comment
-          # posted before the rename carries the superseded one, and this arm
-          # fails OPEN in the wrong direction -- a miss lets ordinary dedupe
-          # SUPPRESS the auto-resume, so the dead review is never resumed.
           case "$BODY" in
-            *"<!-- prflow:review-backstop"*|*"<!-- devflow:review-backstop"*)
+            *"<!-- prflow:review-backstop"*)
               echo "::notice::dedupe-review: triggering /prflow:review carries the review-backstop marker (a no-verdict auto-resume); not suppressing (all signals overridden)."
               IC=0; IR=0 ;;
           esac
@@ -259,7 +253,7 @@ jobs:
           fi
 
           # Select the cause that decided suppression, in precedence order. The
-          # legacy check-run/workflow-run causes name the `PRFlow Review` check
+          # legacy check-run/workflow-run causes name the `Devflow Review` check
           # and its Re-run button (on the consumer where they fire those are the
           # reader's real actions); the new in-flight-review cause names its own
           # reason. The notice step below composes the text from this cause via the
@@ -320,7 +314,7 @@ jobs:
           # helper skips the post rather than aborting under set -euo pipefail — the
           # command was already suppressed, so a missing notice is cosmetic). The
           # helper selects the text from CAUSE: the legacy causes name the
-          # `PRFlow Review` check + Re-run button, the in-flight-review cause names
+          # `Devflow Review` check + Re-run button, the in-flight-review cause names
           # its own reason.
           NOTICE_HELPER=.prflow/vendor/prflow/scripts/dedupe-review-command.sh
           NOTE=""
@@ -349,7 +343,7 @@ jobs:
           fi
 
   # Authorize and resolve before agent mode starts.
-  # Keep both namespaces partitioned: exclude @claude and implement from this light-command path.
+  # Keep this light-command path partitioned: exclude @claude and implement.
   gate:
     needs: config
     if: ${{ needs.config.outputs.enabled == 'true' }}
@@ -689,7 +683,7 @@ jobs:
           # dead-run flip step uses (bash builtins only: a selection value must not flow
           # through a non-preflight-guaranteed PATH tool).
           case "${COMMAND:-}" in
-            /prflow:review*|/devflow:review*) : ;;
+            /prflow:review*) : ;;
             *)
               echo "::notice::seed review-progress: command '${COMMAND:-}' seeds no review-progress comment; nothing to seed"
               exit 0
@@ -790,7 +784,7 @@ jobs:
           # out (the outer seed screen above admits both). Best-effort; the helper
           # resolves review_status_labels.enabled itself and no-ops when off.
           case "${COMMAND:-}" in
-            /prflow:review\ *|/devflow:review\ *)
+            /prflow:review\ *)
               MIRROR=.prflow/vendor/prflow/scripts/mirror-review-status-label.sh
               if [ -f "$MIRROR" ]; then
                 bash "$MIRROR" "$PR_NUMBER" reviewing || true
@@ -1355,9 +1349,9 @@ jobs:
           # <skill>.md from the closure. review-and-fix outranks review (substring), same
           # most-specific-first ordering the rest of this file uses.
           case "$CMD" in
-            *"/prflow:review-and-fix"*|*"/devflow:review-and-fix"*) SKILL=review-and-fix ;;
-            *"/prflow:pr-description"*|*"/devflow:pr-description"*) SKILL=pr-description ;;
-            *"/prflow:review"*|*"/devflow:review"*) SKILL=review ;;
+            *"/prflow:review-and-fix"*) SKILL=review-and-fix ;;
+            *"/prflow:pr-description"*) SKILL=pr-description ;;
+            *"/prflow:review"*) SKILL=review ;;
             *) SKILL="" ;;
           esac
           if [ -z "$SKILL" ]; then
@@ -1416,7 +1410,7 @@ jobs:
       # The gate reads each verdict's head; pr-description has no review inventory.
       - name: Snapshot pre-engine review-evidence inventory
         id: pre-evidence
-        if: ${{ startsWith(needs.gate.outputs.command, '/prflow:review') || startsWith(needs.gate.outputs.command, '/devflow:review') }}
+        if: ${{ startsWith(needs.gate.outputs.command, '/prflow:review') }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
@@ -1538,7 +1532,7 @@ jobs:
       # Mirror a determined review-only verdict before later handlers, including on failure paths.
       # Absent/disabled configuration makes no API call; the helper cannot change job status.
       - name: Mirror review status label (terminal verdict)
-        if: ${{ always() && (startsWith(needs.gate.outputs.command, '/prflow:review ') || startsWith(needs.gate.outputs.command, '/devflow:review ')) && (github.event.issue.pull_request || github.event.pull_request.number) && (github.event.issue.number || github.event.pull_request.number) }}
+        if: ${{ always() && (startsWith(needs.gate.outputs.command, '/prflow:review ')) && (github.event.issue.pull_request || github.event.pull_request.number) && (github.event.issue.number || github.event.pull_request.number) }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           CONTEXT_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
@@ -1724,7 +1718,7 @@ jobs:
           # decides a selection must not flow through a non-preflight-guaranteed
           # PATH tool.
           case "${COMMAND:-}" in
-            /prflow:review*|/devflow:review*) : ;;
+            /prflow:review*) : ;;
             *)
               echo "::notice::flip review-progress: command '${COMMAND:-}' seeds no review-progress comment; nothing to write"
               exit 0
@@ -1787,7 +1781,7 @@ jobs:
             # mirror PRFlow:ReviewStuck (issue #104). Review-ONLY trailing-space
             # screen; best-effort — the helper resolves enablement and no-ops off.
             case "${COMMAND:-}" in
-              /prflow:review\ *|/devflow:review\ *)
+              /prflow:review\ *)
                 MIRROR=.prflow/vendor/prflow/scripts/mirror-review-status-label.sh
                 if [ -f "$MIRROR" ]; then
                   bash "$MIRROR" "$TARGET_NUMBER" review-failed || true
@@ -1818,7 +1812,7 @@ jobs:
       # Include review-and-fix: it normally posts no verdict, but a direct review API bypass still needs evidence.
       - name: Review evidence gate
         id: review-evidence-gate
-        if: ${{ always() && (startsWith(needs.gate.outputs.command, '/prflow:review') || startsWith(needs.gate.outputs.command, '/devflow:review')) && (github.event.issue.pull_request || github.event.pull_request.number) && (github.event.issue.number || github.event.pull_request.number) }}
+        if: ${{ always() && (startsWith(needs.gate.outputs.command, '/prflow:review')) && (github.event.issue.pull_request || github.event.pull_request.number) && (github.event.issue.number || github.event.pull_request.number) }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
@@ -1904,7 +1898,7 @@ jobs:
               # This step's `if:` admits /prflow:review-and-fix (no trailing space),
               # so screen it out here; best-effort — the helper no-ops when off.
               case "${COMMAND:-}" in
-                /prflow:review\ *|/devflow:review\ *)
+                /prflow:review\ *)
                   MIRROR=.prflow/vendor/prflow/scripts/mirror-review-status-label.sh
                   if [ -f "$MIRROR" ]; then
                     bash "$MIRROR" "$PR_NUMBER" review-failed || true
@@ -2011,7 +2005,7 @@ jobs:
           # runs — the exact shape that took down the harden_hooks step (PR #461).
           HEAD_SHA=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha 2>/dev/null || true)
           # The post-and-annotate glue — resolve+call request-review-backstop.sh (its
-          # decision contract UNCHANGED), parse the decision, compose the /devflow:review
+          # decision contract UNCHANGED), parse the decision, compose the /prflow:review
           # re-trigger body, POST it via post-issue-comment.sh, and select the
           # ::notice::/::warning:: annotation on the POST success breadcrumb — is the shared
           # post-review-backstop-comment.sh helper (issue #414), unit-tested in lib/test/run.sh.
@@ -2475,7 +2469,7 @@ jobs:
   review_finalize:
     needs: [config, review_dedupe, gate, command]
     # Require a successful upstream chain so a review skipped before launch does not receive a dead-run banner.
-    if: ${{ always() && needs.config.result == 'success' && needs.gate.result == 'success' && needs.review_dedupe.result == 'success' && needs.config.outputs.enabled == 'true' && needs.gate.outputs.should_run == 'true' && needs.review_dedupe.outputs.suppress != 'true' && (startsWith(needs.gate.outputs.command, '/prflow:review') || startsWith(needs.gate.outputs.command, '/devflow:review')) }}
+    if: ${{ always() && needs.config.result == 'success' && needs.gate.result == 'success' && needs.review_dedupe.result == 'success' && needs.config.outputs.enabled == 'true' && needs.gate.outputs.should_run == 'true' && needs.review_dedupe.outputs.suppress != 'true' && (startsWith(needs.gate.outputs.command, '/prflow:review')) }}
     runs-on: ${{ vars.DEVFLOW_LIGHT_RUNNER && (startsWith(vars.DEVFLOW_LIGHT_RUNNER, '[') && fromJSON(vars.DEVFLOW_LIGHT_RUNNER) || format(vars.DEVFLOW_LIGHT_RUNNER, github.run_id)) || (vars.DEVFLOW_RUNNER && (startsWith(vars.DEVFLOW_RUNNER, '[') && fromJSON(vars.DEVFLOW_RUNNER) || format(vars.DEVFLOW_RUNNER, github.run_id)) || 'ubuntu-latest') }}
     # Only checkout, issue-comment writes and PR/review reads; no code pushes or runner control.
     permissions:
@@ -2640,7 +2634,7 @@ jobs:
           # #104). This job's `if:` admits /prflow:review-and-fix (no trailing
           # space), so screen it out; best-effort — the helper no-ops when off.
           case "${COMMAND:-}" in
-            /prflow:review\ *|/devflow:review\ *)
+            /prflow:review\ *)
               MIRROR=.prflow/vendor/prflow/scripts/mirror-review-status-label.sh
               if [ -f "$MIRROR" ]; then
                 bash "$MIRROR" "$TARGET_NUMBER" review-failed || true

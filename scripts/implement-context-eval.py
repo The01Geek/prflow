@@ -153,12 +153,9 @@ from path_forms import posix_path
 _IDENTITY_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib", "plugin_identity.py"
 )
-# The fallback set used when the identity source cannot be resolved. It carries BOTH the
-# canonical spelling and its superseded predecessor: a fallback naming only the
-# superseded id would match nothing in a corpus of current transcripts and report the
-# same vacuous zero-run measurement an EMPTY set would — the failure this fallback
-# exists to prevent, reintroduced by the fallback itself.
-_FALLBACK_ATTRIBUTION = ("prflow:implement", "devflow:implement")
+# The fallback set used when the identity source cannot be resolved. An EMPTY set would
+# report a vacuous zero-run measurement — the failure this fallback exists to prevent.
+_FALLBACK_ATTRIBUTION = ("prflow:implement",)
 
 
 def _attribution_ids():
@@ -167,7 +164,7 @@ def _attribution_ids():
     Falls back to `_FALLBACK_ATTRIBUTION` rather than an EMPTY set: an empty set would
     make every record mismatch and report a vacuous zero-run measurement, which is
     exactly the silent failure this function exists to prevent. The fallback is a
-    hardcoded pair and therefore CANNOT cover a namespace introduced after this line was
+    hardcoded id and therefore CANNOT cover a namespace introduced after this line was
     written — a corpus recorded under such a namespace still reports zero runs on this
     path, which is why the fallback always breadcrumbs to stderr.
     """
@@ -175,7 +172,7 @@ def _attribution_ids():
     if spec is None or spec.loader is None:
         print(
             f"implement-context-eval: identity source {_IDENTITY_PATH} is not "
-            "importable; falling back to the hardcoded attribution pair "
+            "importable; falling back to the hardcoded attribution id "
             f"{_FALLBACK_ATTRIBUTION} — a run recorded under any other namespace will "
             "not be attributed and this corpus may report zero runs",
             file=sys.stderr,
@@ -196,7 +193,7 @@ def _attribution_ids():
             print(
                 "implement-context-eval: the declared namespace set yielded malformed "
                 f"attribution id(s) {malformed} (expected `<namespace>:implement`); falling back "
-                f"to the hardcoded attribution pair {_FALLBACK_ATTRIBUTION}",
+                f"to the hardcoded attribution id {_FALLBACK_ATTRIBUTION}",
                 file=sys.stderr,
             )
             return _FALLBACK_ATTRIBUTION
@@ -210,7 +207,7 @@ def _attribution_ids():
         # exception type is the identity module's to choose, not this instrument's.
         print(
             "implement-context-eval: could not resolve the declared namespace set from "
-            f"{_IDENTITY_PATH} ({type(exc).__name__}: {exc}); falling back to the hardcoded attribution pair {_FALLBACK_ATTRIBUTION} — a run "
+            f"{_IDENTITY_PATH} ({type(exc).__name__}: {exc}); falling back to the hardcoded attribution id {_FALLBACK_ATTRIBUTION} — a run "
             "recorded under any other namespace will not be attributed and this corpus "
             "may report zero runs",
             file=sys.stderr,
@@ -219,7 +216,7 @@ def _attribution_ids():
     if not ids:
         print(
             "implement-context-eval: the declared namespace set is empty; falling "
-            f"back to the hardcoded attribution pair {_FALLBACK_ATTRIBUTION} — a run recorded under any "
+            f"back to the hardcoded attribution id {_FALLBACK_ATTRIBUTION} — a run recorded under any "
             "other namespace will not be attributed and this corpus may report zero "
             "runs",
             file=sys.stderr,

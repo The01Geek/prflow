@@ -24,8 +24,7 @@ Python and tests ``value is True`` (the mirror-image on-switch of workpad.py's
 
 SHARED REPO-ROOT CONFIG CONTRACT (issue #295): the default config path is
 ``<git-repo-root>/.prflow/config.json`` (``git rev-parse --show-toplevel``,
-falling back to the cwd), with ``.devflow/`` read through only when ``.prflow/`` is
-absent. A non-empty ``--config`` argument is honored verbatim.
+falling back to the cwd). A non-blank ``--config`` argument is honored verbatim.
 """
 import json
 import subprocess
@@ -33,18 +32,16 @@ import sys
 from pathlib import Path
 
 try:
-    # Reuse the shared .prflow/->.devflow/ resolution contract (lib/state_dir.py) —
-    # the same import shim workpad.py uses — so this reader breadcrumbs /prflow:init
-    # on a superseded-directory read-through exactly like every other Python reader,
-    # rather than hand-rolling a divergent fallback. Degrades to .prflow/ if the
-    # module cannot be imported (a partial vendored copy).
+    # Reuse the shared state-directory contract (lib/state_dir.py) — the same import
+    # shim workpad.py uses. Degrades to .prflow/ if the module cannot be imported (a
+    # partial vendored copy).
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
     # Nested-repository detection (issue #12): a resolved root with no .prflow/ under
     # an ancestor that has one reads built-in defaults while looking configured.
     from ancestor_config import warn_ancestor_config as _warn_ancestor_config
     from state_dir import state_config_path as _state_config_path
 except Exception:  # pragma: no cover - partial-copy / exec'd-source arm
-    def _state_config_path(repo_root, filename="config.json", stream=None):
+    def _state_config_path(repo_root, filename="config.json"):
         return str(Path(repo_root) / ".prflow" / filename)
 
     def _warn_ancestor_config(repo_root, reader, remedy="", stream=None):

@@ -87,7 +87,7 @@ Confirm all of the following:
 
     The **Progress** checklist has one top-level row per phase, with sub-rows beneath. Notes are timestamped and nest under the phase they belong to. **Plan** and **Acceptance Criteria** start as placeholders and fill in once PRFlow has read the issue and planned the work.
 
-    **PRFlow Reflections** collects anything PRFlow wants a human to know: a limitation it hit, work it deferred, an assumption it had to make. Read it before you review the code. (The section reader also still accepts the older `Devflow Reflection` heading, so a workpad written before the rename stays readable.)
+    **PRFlow Reflections** collects anything PRFlow wants a human to know: a limitation it hit, work it deferred, an assumption it had to make. Read it before you review the code.
   </Step>
 
   <Step title="Review and Merge">

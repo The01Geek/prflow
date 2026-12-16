@@ -8,7 +8,7 @@
 # (from the decision parse onward) matched between the two blocks except: (1) the no-fire
 # notice's PR reference — `${PR_NUMBER:-?}` in review.yml vs `${PR_NUMBER}` in devflow.yml,
 # unified here to the `:-?` form; and (2) review.yml's glue carried a "Post the marker +
-# the manual /devflow:review trigger" comment that devflow.yml's did not (now in this helper).
+# the manual /prflow:review trigger" comment that devflow.yml's did not (now in this helper).
 # Separately, devflow.yml's step keeps its own pre-glue — the empty-PR guard and the runtime
 # HEAD_SHA derivation (with its own comment) — which stay in that workflow. Extracting the
 # glue lets the suite DRIVE the notice-vs-warning selection instead of only presence-pinning a
@@ -22,7 +22,7 @@
 # Owns the whole decision -> post -> annotate flow: resolves and calls
 # request-review-backstop.sh (its decision contract is UNCHANGED — this helper only
 # consumes its `decision=/reason=/attempt=/marker=` stdout), and on a `fire` decision
-# composes the marker + /devflow:review re-trigger body and posts it via
+# composes the marker + /prflow:review re-trigger body and posts it via
 # post-issue-comment.sh. Best-effort: ALWAYS exits 0; every no-fire / failure arm leaves a
 # distinct GitHub-Actions annotation on stdout naming which condition fired, so the caller
 # degrades to the pre-existing dead-end flip rather than silently claiming a fired resume.
@@ -72,7 +72,7 @@ if [ "$DECISION" != "fire" ]; then
   echo "::notice::review stall backstop: no auto-resume (reason: ${REASON:-unknown}); degraded to the dead-end flip for PR #${PR_NUMBER:-?}."
   exit 0
 fi
-# Post the marker + the manual `/devflow:review` trigger. The re-trigger goes through the
+# Post the marker + the manual `/prflow:review` trigger. The re-trigger goes through the
 # SAME manual comment path a human would use, so the precheck's authorization and dedupe
 # rules apply exactly as to a human's. Body via a file so newlines/backticks never traverse
 # shell quoting. Guard mktemp distinctly (the implement-side sibling names this arm): a
@@ -84,7 +84,7 @@ BODY_FILE="$(mktemp)" || {
   exit 0
 }
 # Short comment (issue #158): marker, one bold headline, the cause line, the run
-# URL, and the /devflow:review trigger. The resume-or-fail decision is unchanged —
+# URL, and the /prflow:review trigger. The resume-or-fail decision is unchanged —
 # only the body shrank and gained the cause. The `PRFlow review stall backstop`
 # headline literal is pinned in lib/test/modules/review-stall-backstop.sh; the two
 # move together.
@@ -93,7 +93,7 @@ BODY_FILE="$(mktemp)" || {
   printf '**PRFlow review stall backstop** — no verdict for `%s` (attempt %s)\n' "$HEAD_SHA" "$ATTEMPT"
   printf '%s\n' "${CAUSE:-cause unavailable}"
   printf '%s\n' "${RUN_URL:-}"
-  printf '/devflow:review\n'
+  printf '/prflow:review\n'
 } > "$BODY_FILE"
 POST=.prflow/vendor/prflow/scripts/post-issue-comment.sh
 if [ ! -f "$POST" ]; then
@@ -110,8 +110,8 @@ POST_OUT="$(bash "$POST" "$PR_NUMBER" "$BODY_FILE" 2>&1)"
 printf '%s\n' "$POST_OUT"
 rm -f "$BODY_FILE"
 if printf '%s\n' "$POST_OUT" | grep -qxF "devflow: posted comment on #$PR_NUMBER"; then
-  echo "::notice::review stall backstop: posted /devflow:review re-trigger (attempt ${ATTEMPT}) for PR #$PR_NUMBER."
+  echo "::notice::review stall backstop: posted /prflow:review re-trigger (attempt ${ATTEMPT}) for PR #$PR_NUMBER."
 else
-  echo "::warning::review stall backstop: the /devflow:review re-trigger comment did NOT post for PR #$PR_NUMBER (auto-resume did not fire; degrades to the dead-end flip)."
+  echo "::warning::review stall backstop: the /prflow:review re-trigger comment did NOT post for PR #$PR_NUMBER (auto-resume did not fire; degrades to the dead-end flip)."
 fi
 exit 0

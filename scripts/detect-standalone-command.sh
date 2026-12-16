@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# Shared, markdown-aware detector for a STANDALONE /devflow:* command
-# (/devflow:review, /devflow:review-and-fix, /devflow:pr-description, and the
-# heavy /devflow:implement — added in issue #1032 so the implement trigger can
+# Shared, markdown-aware detector for a STANDALONE /prflow:* command
+# (/prflow:review, /prflow:review-and-fix, /prflow:pr-description, and the
+# heavy /prflow:implement — added in issue #1032 so the implement trigger can
 # share this one scanner instead of a second, drift-prone matcher).
 #
 # A command is "standalone" only when it is the sole content of its own line:
@@ -12,7 +12,7 @@
 #   - it is NOT inside a fenced (``` or ~~~) code block, and
 #   - the remainder of the line is at most an optional #-prefixed issue/PR
 #     number plus trailing whitespace.
-# A command merely *quoted in prose* (`please run /devflow:review`), in a `>`
+# A command merely *quoted in prose* (`please run /prflow:review`), in a `>`
 # blockquote, indented as code, or inside a fenced block does NOT qualify. This
 # is the single implementation of the anchored line scan.
 # scripts/resolve-command-trigger.sh (the light-command trigger gate) and the
@@ -29,7 +29,7 @@
 # nothing — matching how GitHub itself renders an unbalanced fence, and the safe
 # direction for a self-trigger fix (over-exclude rather than over-fire).
 #
-# Most-specific-first: /devflow:review-and-fix outranks /devflow:review (the
+# Most-specific-first: /prflow:review-and-fix outranks /prflow:review (the
 # anchored own-line match already disambiguates — the review pattern requires
 # the line to end right after `review`, which `review-and-fix` violates — but
 # the ordering is kept explicit as belt-and-suspenders).
@@ -42,21 +42,11 @@
 #
 # Input: the comment/review body on STDIN.
 # Output (stdout), always both lines:
-#   command=/prflow:<cmd>|""   the matched CANONICAL command token, or empty.
-#                              Both the `/prflow:` and the transitional `/devflow:`
-#                              namespaces are ACCEPTED on input; the emitted token is
-#                              always the canonical `/prflow:` form, because the
-#                              consumers that COMPARE this string need one spelling
-#                              (devflow.yml's `startsWith` token and grounding gates,
-#                              and the agent-mode prompt, which dispatches it).
-#                              NOT a claim that every consumer is namespace-agnostic:
-#                              a consumer that PARSES the token still has to accept
-#                              the namespaces the identity declares. The worked case
-#                              is scripts/prepare-harness-floor.sh, which stripped a
-#                              hardcoded `/devflow:` prefix and silently classified
-#                              every canonical token as no-class until it derived the
-#                              accepted set. Adding a consumer of this token means
-#                              checking which of the two it is.
+#   command=/prflow:<cmd>|""   the matched command token, or empty, always emitted
+#                              lowercase. A consumer that PARSES the token derives
+#                              the accepted namespaces from the plugin identity
+#                              rather than a hardcoded prefix, as
+#                              scripts/prepare-harness-floor.sh does.
 #   number=<n>|""               the explicit number on the matched line, or empty
 # Matching is case-insensitive (mirrors the pre-anchoring grep -i behavior);
 # the emitted command token is always canonical lowercase.
@@ -95,10 +85,10 @@ found == 0 {
   if (line ~ /^\t/ || line ~ /^ {4,}/) next
   # Anchored own-line match, case-insensitive, most-specific-first.
   low = tolower(line)
-  if (low ~ /^ {0,3}\/(pr|dev)flow:review-and-fix([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:review-and-fix" }
-  else if (low ~ /^ {0,3}\/(pr|dev)flow:review([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:review" }
-  else if (low ~ /^ {0,3}\/(pr|dev)flow:pr-description([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:pr-description" }
-  else if (low ~ /^ {0,3}\/(pr|dev)flow:implement([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:implement" }
+  if (low ~ /^ {0,3}\/prflow:review-and-fix([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:review-and-fix" }
+  else if (low ~ /^ {0,3}\/prflow:review([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:review" }
+  else if (low ~ /^ {0,3}\/prflow:pr-description([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:pr-description" }
+  else if (low ~ /^ {0,3}\/prflow:implement([ \t]+#?[0-9]+)?[ \t]*$/) { cmd = "/prflow:implement" }
   else next
   # Extract an explicit number from the matched line, if present. The line is
   # anchored to hold only the command + optional number, so the first digit run

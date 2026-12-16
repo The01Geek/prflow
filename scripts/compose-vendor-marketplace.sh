@@ -108,7 +108,6 @@ if ! mkdir -p "$MK_DIR" 2>/dev/null || ! printf '%s\n' \
 '  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",' \
 '  "name": "devflow-marketplace",' \
 '  "owner": { "name": "Daniel Radman" },' \
-'  "renames": { "devflow": "prflow" },' \
 '  "plugins": [' \
 '    { "name": "prflow", "source": "./prflow" }' \
 '  ]' \

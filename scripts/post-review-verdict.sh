@@ -31,10 +31,6 @@
 #
 #   <!-- prflow:review-verdict head=<40-hex head sha> verdict=<APPROVE|REJECT> -->
 #
-# NAMESPACE. `<!-- prflow:` per issue #1003, with NO superseded `<!-- devflow:review-verdict`
-# spelling accepted anywhere: this marker is introduced after the rename, so no persisted
-# artifact can carry the old spelling. #1003's dual-read rule governs artifacts created BEFORE
-# the rename (the `prflow:review-progress` / `devflow:review-progress` pair, untouched here).
 #
 # VERDICT FIELD. Normalized to two tokens. The human verdict line keeps the full enum
 # (APPROVE, APPROVE with notes, APPROVE WITH CAVEAT, APPROVE WITH ADVISORY NOTES, REJECT);
@@ -81,8 +77,8 @@
 # that LF and the marker lines dropped as for a posted body file (below) — the posted body is
 # the stub `## Verdict: <VERDICT> — full report in PR comment` plus a two-line quote pointing at
 # that comment. Otherwise it is BODY_FILE's
-# bytes, less every line that starts with a run-key marker (`<!-- prflow:review-progress ` or
-# `<!-- devflow:review-progress `) and then a first line that is a verdict marker. Either body is
+# bytes, less every line that starts with a run-key marker (`<!-- prflow:review-progress `)
+# and then a first line that is a verdict marker. Either body is
 # posted under this run's `<!-- prflow:review-verdict ` line, so this helper's lookup by a run-key
 # marker never selects a posted body, and no line of a posted body starts with a run-key marker
 # (one quoted inside a line is kept). BODY_FILE must be readable either way.
@@ -376,12 +372,12 @@ MARKER="<!-- prflow:review-verdict head=$HEAD_SHA verdict=$MARKER_VERDICT -->"
 # missing final newline. On native Windows, jq.exe reads --rawfile in text mode, so CRLF line
 # ends are posted as LF; nothing downstream relies on CR bytes (the run-key and verdict-marker
 # drops use startswith; check-verdict-post-reached.sh reads the receipt).
-# Every line starting with a run-key marker, in either spelling, is dropped first (see BODY).
+# Every line starting with a run-key marker is dropped first (see BODY).
 # A caller-authored verdict marker then on LINE 1 is dropped rather than double-stamped — only
 # line 1, so a marker literal quoted deeper in the report (a finding citing this contract)
 # is preserved as prose and the producer's own line stays line 1.
 PRV_JQ_LINES='($body | split("\n")
-  | map(select((startswith("<!-- prflow:review-progress ") or startswith("<!-- devflow:review-progress ")) | not))
+  | map(select(startswith("<!-- prflow:review-progress ") | not))
   | (if ((.[0] // "") | startswith("<!-- prflow:review-verdict ")) then .[1:] else . end)
   | join("\n"))'
 

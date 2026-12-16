@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# resolve-existing-pr.sh — resolve whether `/devflow:implement` Phase 3.1 should ADOPT an
+# resolve-existing-pr.sh — resolve whether `/prflow:implement` Phase 3.1 should ADOPT an
 # already-open PR for the current head branch, CREATE a new one, or refuse to decide
 # (issue #782, hardening the #755 guard).
 #

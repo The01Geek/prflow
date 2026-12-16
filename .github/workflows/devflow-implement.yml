@@ -26,7 +26,7 @@ jobs:
     if: |
       github.event_name == 'issue_comment' &&
       github.event.issue.pull_request == null &&
-      (contains(github.event.comment.body, '/prflow:implement') || contains(github.event.comment.body, '/devflow:implement')) && !contains(github.event.comment.body, '@claude')
+      contains(github.event.comment.body, '/prflow:implement') && !contains(github.event.comment.body, '@claude')
     runs-on: ${{ vars.DEVFLOW_LIGHT_RUNNER && (startsWith(vars.DEVFLOW_LIGHT_RUNNER, '[') && fromJSON(vars.DEVFLOW_LIGHT_RUNNER) || format(vars.DEVFLOW_LIGHT_RUNNER, github.run_id)) || (vars.DEVFLOW_RUNNER && (startsWith(vars.DEVFLOW_RUNNER, '[') && fromJSON(vars.DEVFLOW_RUNNER) || format(vars.DEVFLOW_RUNNER, github.run_id)) || 'ubuntu-latest') }}
     outputs:
       enabled: ${{ steps.extract.outputs.enabled }}
@@ -115,7 +115,7 @@ jobs:
           # would exit non-zero with only a cryptic "No such file or directory"
           # and no signal to the requester about why their command did nothing.
           if [ ! -f "$RESOLVER" ]; then
-            echo "::error::devflow resolver not found at $RESOLVER — has install.sh vendored the plugin into this repo? Skipping the /devflow:implement run." >&2
+            echo "::error::devflow resolver not found at $RESOLVER — has install.sh vendored the plugin into this repo? Skipping the /prflow:implement run." >&2
             { echo "should_run=false"; echo "number="; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -1622,12 +1622,6 @@ jobs:
           # cap, later stalls on the same issue fail loud immediately (the
           # safe, visible direction) until a human intervenes.
           MARKER='<!-- prflow:stall-backstop-audit -->'
-          # The superseded spelling (issue #1003). The cap is LIFETIME-per-issue,
-          # so counting only the current spelling would RESET an already-exhausted
-          # issue to attempts=0 across the rename boundary and grant up to MAX
-          # extra resume runs. `grep -cxF -e A -e B` counts LINES matching either,
-          # so this is a union over comment lines, not a sum over spellings.
-          MARKER_SUPERSEDED='<!-- devflow:stall-backstop-audit -->'
           # Resume-origin line (issue #512), composed once and written on its OWN line
           # after the marker — never appended to it, or the exact-line attempt count
           # above stops matching. Empty RESUME_ORIGIN writes no line, so a resume that
@@ -1654,7 +1648,7 @@ jobs:
               # emits it alone on its first line), so a human QUOTING an audit
               # comment ("> <!-- ... -->") does not inflate the attempt count
               # into a spurious fail-exhausted.
-              ATTEMPTS="$(printf '%s\n' "$COMMENT_BODIES" | tr -d '\r' | grep -cxF -e "$MARKER" -e "$MARKER_SUPERSEDED")"
+              ATTEMPTS="$(printf '%s\n' "$COMMENT_BODIES" | tr -d '\r' | grep -cxF -e "$MARKER")"
             else
               echo "::error::stall backstop: could not read the issue comments (gh api failed: $(tail -c 300 "$GH_ERRF" 2>/dev/null | tr '\n' ' ')); the attempt count is unknowable, so the cap cannot be enforced. This is a gh-api/transport/auth failure (e.g. an expired App token), NOT an unreadable workpad — treating as auth-failure (fail loud, no resume attempt consumed) rather than resuming unbounded (issue #287)"
               CLASS=auth-failure
@@ -2119,7 +2113,6 @@ jobs:
           # recognizes AND what the lifetime attempt cap counts; the spot-recovery
           # binding line makes the post idempotent for THIS run attempt.
           MARKER='<!-- prflow:stall-backstop-audit -->'
-          MARKER_SUPERSEDED='<!-- devflow:stall-backstop-audit -->'
           ATTEMPT_MARK="<!-- prflow:spot-recovery-attempt run_id=${GITHUB_RUN_ID} run_attempt=${GITHUB_RUN_ATTEMPT} -->"
           # Resume-origin line (issue #512): byte-identical to the in-job backstop's
           # copy above, written on its own line after the markers so neither the
@@ -2142,10 +2135,10 @@ jobs:
           fi
           count_lifetime_attempts() {
             [ "$COMMENTS_OK" = "true" ] || { echo unknown; return 0; }
-            # One per posted resume: a comment whose FIRST line is the audit marker
-            # (either spelling), in-job backstop and recovery alike — the shared cap input.
-            jq --arg m "$MARKER" --arg s "$MARKER_SUPERSEDED" \
-              '[.[] | ((.body // "") | gsub("\r";"") | split("\n")[0]) | select(. == $m or . == $s)] | length' "$COMMENTS_FILE"
+            # One per posted resume: a comment whose FIRST line is the audit marker,
+            # in-job backstop and recovery alike — the shared cap input.
+            jq --arg m "$MARKER" \
+              '[.[] | ((.body // "") | gsub("\r";"") | split("\n")[0]) | select(. == $m)] | length' "$COMMENTS_FILE"
           }
           already_resumed_this_attempt() {
             # Delegate the per-run idempotency scan to the pure, suite-tested helper
@@ -2156,7 +2149,7 @@ jobs:
             # list fails toward already-resumed (no double-post).
             [ "$COMMENTS_OK" = "true" ] || return 0
             local r
-            r="$(bash "$V/recovery-resume-already.sh" "$COMMENTS_FILE" "$MARKER" "$MARKER_SUPERSEDED" "$ATTEMPT_MARK" "$RUN_URL")"
+            r="$(bash "$V/recovery-resume-already.sh" "$COMMENTS_FILE" "$MARKER" "$MARKER" "$ATTEMPT_MARK" "$RUN_URL")"
             [ "$r" = "already-resumed" ] || [ "$r" = "unreadable" ]
           }
           # Post one capped, idempotent resume comment. The cap + idempotency +

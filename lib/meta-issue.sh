@@ -13,7 +13,7 @@
 # reconciles, not permanently. The overrides write is skipped entirely on
 # --dry-run, which observes only. The body is authored by Stage B
 # (retrospective-audit) to spec quality and is filed verbatim, so the
-# issue can later be executed through the normal /devflow:implement -> review
+# issue can later be executed through the normal /prflow:implement -> review
 # pipeline.
 #
 # Usage:
@@ -131,10 +131,8 @@ fi
 
 # The reserved PRFlow provenance label plus a fixed Retrospective marker stamped
 # on every filed issue. Both are hardcoded constants — no config key controls
-# them (PRFlow is the scan/classify provenance string, whose superseded DevFlow
-# spelling stays selectable on already-labelled history but is never stamped on
-# new filings; Retrospective marks the loop's own filings). Application is
-# best-effort and never aborts the filing.
+# them (PRFlow is the scan/classify provenance string; Retrospective marks the
+# loop's own filings). Application is best-effort and never aborts the filing.
 _apply_labels() {  # $1 = issue number
     local _num="$1" _lbl
     [[ "$DRY_RUN" -eq 1 ]] && return 0

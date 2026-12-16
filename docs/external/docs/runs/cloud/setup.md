@@ -91,8 +91,7 @@ Two details are easy to miss:
 ## Why these settings are still called `DEVFLOW_*` — and what happens if you rename them
 
 The product was renamed DevFlow → PRFlow, and the rename stopped at the repository's own
-files: the state directory, the vendored plugin path and the config keys moved, and
-`/prflow:init` migrates all four together. The **variables, secrets and environment
+files: the state directory, the vendored plugin path and the config keys moved. The **variables, secrets and environment
 overrides below did not move**, and they are not going to move on their own.
 
 They live outside the repository — in GitHub's settings and in your shell profile — so

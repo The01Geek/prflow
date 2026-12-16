@@ -13,7 +13,7 @@
 # This is the ONE scaffolder. Both entry points call it so the behaviour can
 # never drift between them:
 #   - install.sh           (cloud tier — runs from a fresh clone, $SRC)
-#   - the /devflow:init skill (local tier — runs from the plugin cache)
+#   - the /prflow:init skill (local tier — runs from the plugin cache)
 # Because both call here, the two coexist safely: whichever runs first creates
 # config.json; the other preserves it (no-clobber) and only refreshes the schema.
 #
@@ -103,8 +103,7 @@ if [ -n "${DEVFLOW_SCAFFOLD_LIB_ONLY:-}" ]; then
 fi
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# TPL_DIR is the PLUGIN'S OWN template directory, not a consumer's state directory:
-# it always carries the current name, so it takes no transitional fallback.
+# TPL_DIR is the PLUGIN'S OWN template directory, not a consumer's state directory.
 TPL_DIR="$SELF_DIR/../.prflow"
 EXAMPLE="$TPL_DIR/config.example.json"
 SCHEMA="$TPL_DIR/config.schema.json"
@@ -124,21 +123,14 @@ TARGET_ROOT="${1:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 # no-op the apply does not perform.
 SCAN_ROOT="${2:-}"
 [ -n "$SCAN_ROOT" ] || SCAN_ROOT="$TARGET_ROOT"
-# The CONSUMER'S state directory, resolved through the shared contract (issue
-# #1002): canonical .prflow/, falling back LOUDLY to a superseded .devflow/ when
-# only that one is present. Scaffolding a fresh .prflow/ beside an un-migrated
-# .devflow/ would be the worst outcome available here — the consumer's real values
-# would sit in one directory while every reader resolved a template-default config
-# in the other — so this scaffolder deliberately keeps working IN PLACE on whichever
-# directory the repo actually has. Relocating it is scripts/migrate-consumer-tier1.sh's
-# job, and it runs before this one.
+# The CONSUMER'S state directory, resolved through the shared contract.
 # shellcheck source=../lib/resolve-state-dir.sh
 if [ -f "$SELF_DIR/../lib/resolve-state-dir.sh" ] \
    && . "$SELF_DIR/../lib/resolve-state-dir.sh" \
    && type prflow_state_dir >/dev/null 2>&1; then
   :
 else
-  log "resolve-state-dir.sh could not be sourced from ../lib — using the canonical .prflow/ with no transitional fallback."
+  log "resolve-state-dir.sh could not be sourced from ../lib — using .prflow/."
   prflow_state_dir() { printf '%s' "${1:-}/.prflow"; }
 fi
 DEST="$(prflow_state_dir "$TARGET_ROOT")"
@@ -197,9 +189,6 @@ fi
 # existing one.
 GITIGNORE="$DEST/.gitignore"
 if [ ! -f "$GITIGNORE" ]; then
-  # The body names $DEST rather than a fixed '.prflow/': on an un-migrated consumer
-  # this file is written INSIDE the superseded directory, and prose naming the other
-  # one would describe a directory the reader cannot see.
   printf '%s\n' \
     '# PRFlow ephemeral scratch (review caches, weekly-loop temp files, issue' \
     '# drafts) and the weekly retrospective'"'"'s working copy of its learnings store,' \
@@ -487,310 +476,12 @@ PE_SKILLS
   fi
 fi
 
-# ── Superseded config-key migration, and the gate that guards it ─────────────
-# (issues #988 and #1002.) The seven brand-named top-level keys are renamed in
-# place, carrying the consumer values across. This lives HERE, beside the backfill
-# it has to coordinate with, because this file is the ONE scaffolder both entry
-# points call — siting it anywhere else would let install.sh and /prflow:init drift.
-#
-# ORDER IS LOAD-BEARING: gate, then migrate, then backfill. Migrating first means
-# the new keys already hold the consumer values when the deep merge runs, so the
-# merge finds nothing absent to graft. The backfill guard further down is the belt
-# to that braces: it covers the refusal path and the two paths where the migration
-# was skipped for want of its own inputs — an absent rename map, or no working
-# python3. It does NOT cover an unusable jq, because that skips the whole backfill
-# below and there is then no graft to guard against (restated at the guard itself).
-#
-# The gate reads the two workflow files install.sh SHIPS and can therefore refresh,
-# plus the action and projector when a workflow opts into shared projection.
-# Its permissive answer is "no superseded reads found", which is exactly what a
-# missing or failing scanner also produces, so it fails CLOSED: only a scan that
-# ran AND came back empty allows the migration. The three retained withheld-tier
-# files are deliberately OUT of the gate (install.sh cannot refresh them, so
-# blocking forever on one would be worse than reporting it) — they are reported by
-# name instead, further down.
-PRFLOW_WORKFLOW_SCAN_PY='
-import pathlib, re, sys
-sys.stdout.reconfigure(newline="\n")
-
-# A superseded read is either a brand-named config key or the superseded vendored
-# path / state directory. Both mean the file predates the rename and would read a
-# config this run is about to move out from under it.
-# Issue #1041 renamed the two `workflows.*` sub-keys (workflows.devflow ->
-# workflows.prflow, workflows.devflow-review -> workflows.prflow-review), so a
-# shipped workflow still reading `.workflows.devflow` now DOES count as staleness:
-# the enable read would resolve absent -> false and silently disable the workflow
-# the migrated config just re-keyed. There is therefore no `workflows` lookbehind
-# any more -- the shared projector reads `.workflows.prflow`; its migration guards
-# use bracketed superseded keys so current dependencies pass this dotted-read scan.
-KEY = re.compile(r"\.devflow(?![A-Za-z])")
-BARE = re.compile(r"\bdevflow_(version|implement|runner|review_and_fix|review|retrospective)(?![A-Za-z0-9_])")
-
-def uses_projection(text):
-    # Recognize literal action paths in block steps with block/flow input maps.
-    # Ambiguous nonempty command scalars count as dependencies; this is not a YAML loader.
-    # Mirrored in install.sh / scaffold-config.sh: the standalone installer cannot
-    # import a repository helper or require PyYAML.
-    def uncomment(line):
-        quote = None
-        escaped = False
-        comment = False
-        kept = []
-        for pos, char in enumerate(line):
-            if comment:
-                if char != chr(10):
-                    continue
-                comment = False
-            if quote:
-                if escaped:
-                    escaped = False
-                elif char == chr(92) and quote == chr(34):
-                    escaped = True
-                elif char == quote:
-                    if quote == chr(39) and line[pos + 1:pos + 2] == quote:
-                        escaped = True
-                    else:
-                        quote = None
-            elif char in (chr(34), chr(39)) and (not line[:pos].rstrip() or line[:pos].rstrip()[-1] in "[{,:"):
-                quote = char
-            elif char == "#" and (pos == 0 or line[pos - 1].isspace()):
-                comment = True
-                continue
-            kept.append(char)
-        return "".join(kept).rstrip()
-
-    def scalar(value, following, depth):
-        if re.fullmatch(r"[|>][1-9+-]*", value):
-            content = []
-            for child in following:
-                if child.strip() and len(child) - len(child.lstrip()) <= depth:
-                    break
-                content.append(child.strip())
-            result = " ".join(content).strip()
-            if not result and "+" in value and content and (len(following) > len(content) or text.endswith(chr(10))):
-                return chr(10)
-            return result
-        result = value.strip(chr(34) + chr(39))
-        if not result and value not in (chr(34) * 2, chr(39) * 2):
-            for child in following:
-                if child.strip() and len(child) - len(child.lstrip()) <= depth:
-                    break
-                if uncomment(child).strip():
-                    return child.strip()
-        return result
-
-    def flow_command(value):
-        value = uncomment(value)
-        # Split only direct mapping entries; quoted/nested commas are values.
-        entries = []
-        start = 1
-        nesting = 0
-        quote = None
-        escaped = False
-        for pos, char in enumerate(value[1:], 1):
-            if quote:
-                if escaped:
-                    escaped = False
-                elif char == chr(92) and quote == chr(34):
-                    escaped = True
-                elif char == quote:
-                    if quote == chr(39) and value[pos + 1:pos + 2] == quote:
-                        escaped = True
-                    else:
-                        quote = None
-            elif char in (chr(34), chr(39)) and value[:pos].rstrip()[-1] in "[{,:":
-                quote = char
-            elif char in "{[":
-                nesting += 1
-            elif char in "}]":
-                if nesting:
-                    nesting -= 1
-                else:
-                    entries.append(value[start:pos])
-                    break
-            elif char == "," and nesting == 0:
-                entries.append(value[start:pos])
-                start = pos + 1
-        for entry in entries:
-            field = re.match(r"[\x22\x27]?command[\x22\x27]?:\s*(.*?)\s*$", entry.strip(), re.DOTALL)
-            if field:
-                return field[1].strip().strip(chr(34) + chr(39))
-        return None
-
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        start = re.match(r"^( *)- ", line)
-        if not start:
-            continue
-        indent = len(start[1])
-        uses = None
-        command = None
-        in_with = False
-        input_depth = None
-        flow_inputs = []
-        for offset, child in enumerate(lines[index:]):
-            if not child.strip() or child.lstrip().startswith("#"):
-                if in_with and flow_inputs:
-                    flow_inputs.append(child)
-                continue
-            depth = len(child) - len(child.lstrip())
-            if offset == 0:
-                child = " " * (indent + 2) + child[indent + 2:]
-                depth = indent + 2
-            elif depth <= indent:
-                break
-            if in_with and flow_inputs and (depth > indent + 2 or child.lstrip().startswith("}")):
-                flow_inputs.append(child.strip())
-                continue
-            if in_with and depth > indent + 2:
-                if input_depth is None:
-                    input_depth = depth
-            child = uncomment(child)
-            field = re.match(r"[\x22\x27]?(\w+)[\x22\x27]?:\s*(.*?)\s*$", child.strip())
-            if not field:
-                continue
-            key, value = field.groups()
-            value = value.strip()
-            if depth == indent + 2:
-                in_with = key == "with" and (not value or value.startswith("{"))
-                input_depth = None
-                if key == "uses":
-                    uses = scalar(value, lines[index + offset + 1:], depth)
-                elif key == "with" and value.startswith("{"):
-                    flow_inputs = [value]
-            elif depth == input_depth and in_with and key == "command":
-                command = scalar(value, lines[index + offset + 1:], depth)
-        if flow_inputs:
-            command = flow_command("\n".join(flow_inputs))
-        # A trailing slash names the same local action. Treat an @ suffix
-        # conservatively as a dependency too, even though local actions need no ref.
-        if uses and re.fullmatch(r"\./\.github/actions/read-project-config/*(?:@[^\s]+)?", uses) and command:
-            return True
-    return False
-
-
-stale = []
-checked = set()
-pending = [(path, False) for path in sys.argv[1:]]
-while pending:
-    path, required = pending.pop(0)
-    if path in checked:
-        continue
-    checked.add(path)
-    try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-    except FileNotFoundError:
-        if required:
-            sys.stderr.write("required shared config projection file is missing: " + path + "\n")
-            sys.exit(2)
-        # An absent optional workflow has no reader. Required dependencies fail above.
-        continue
-    except Exception as exc:
-        sys.stderr.write("could not read " + path + ": " + str(exc) + "\n")
-        sys.exit(2)
-    if KEY.search(text) or BARE.search(text):
-        stale.append(path)
-    if not required and uses_projection(text):
-        action = pathlib.Path(path).parent.parent / "actions" / "read-project-config"
-        pending.extend((str(action / name), True) for name in ("action.yml", "project.sh"))
-if stale:
-    sys.stdout.write("\n".join(stale))
-    sys.exit(1)
-sys.exit(0)
-'
-
-# The migration itself. Plans and applies in one pass over a copy, printing one
-# report line per key it changed and per conflict it refused to resolve.
-#   exit 0  a usable result was written to $2 (which may be byte-identical)
-#   exit 2  the config or the rename map could not be read/parsed -- write nothing
-PRFLOW_MIGRATE_PY='
-import json, sys
-sys.stdout.reconfigure(newline="\n")
-
-cfg_path, out_path, map_path, example_path = sys.argv[1:5]
-try:
-    with open(cfg_path, encoding="utf-8") as fh:
-        cfg = json.load(fh)
-    with open(map_path, encoding="utf-8") as fh:
-        full_map = json.load(fh)
-        renames = full_map["config_keys"]
-        # Issue #1041: the two workflows.* sub-keys migrate behind THIS same gate.
-        # An older rename map without the section leaves the nested pass a no-op.
-        wf_renames = full_map.get("workflows_config_keys") or {}
-    with open(example_path, encoding="utf-8") as fh:
-        example = json.load(fh)
-except Exception as exc:
-    sys.stderr.write(str(exc) + "\n")
-    sys.exit(2)
-if not isinstance(cfg, dict) or not isinstance(renames, dict) or not isinstance(wf_renames, dict):
-    sys.stderr.write("config or rename map is not an object\n")
-    sys.exit(2)
-
-changed = []
-conflicts = []
-
-
-def migrate_keys(source, renames_map, ex, prefix):
-    # Rename each superseded key to its current spelling IN PLACE, carrying the
-    # value across verbatim (so a valid-falsy false/0/"" keeps its meaning --
-    # issue #312). Returns the rebuilt block. Every key the map does not name is
-    # written back exactly as read. prefix is the report display prefix.
-    result = {}
-    for key, value in source.items():
-        new = renames_map.get(key)
-        if new is None:
-            result[key] = value
-            continue
-        if new not in source:
-            result[new] = value
-            changed.append(prefix + key + " -> " + prefix + new)
-            continue
-        # Both present: the new key either still holds the shipped example default
-        # (grafted by a deep merge, not authored) or it differs (a deliberate edit
-        # a rename must not discard).
-        if new in ex and source[new] == ex[new]:
-            changed.append(
-                prefix + key + " -> " + prefix + new + " (the existing " + prefix + new
-                + " block still held the shipped example default and was replaced)")
-            continue
-        conflicts.append((prefix + key, prefix + new))
-        result[key] = value
-    # Second pass for the both-present-and-example-valued case: the superseded
-    # value wins, written at the position the new key already occupies.
-    for old, new in renames_map.items():
-        if old in source and new in source and new in ex and source[new] == ex[new]:
-            result[new] = source[old]
-    return result
-
-
-out = migrate_keys(cfg, renames, example if isinstance(example, dict) else {}, "")
-
-# Nested workflows.* sub-key migration (issue #1041), under the SAME freshness gate
-# the caller already cleared. Only when the block is an object -- a scalar/array/
-# null workflows value carries through structurally, untouched.
-wf = out.get("workflows")
-if isinstance(wf, dict) and wf_renames:
-    ex_wf = example.get("workflows") if isinstance(example, dict) else None
-    if not isinstance(ex_wf, dict):
-        ex_wf = {}
-    out["workflows"] = migrate_keys(wf, wf_renames, ex_wf, "workflows.")
-
-with open(out_path, "w", encoding="utf-8") as fh:
-    json.dump(out, fh, indent=2)
-    fh.write("\n")
-
-for line in changed:
-    sys.stdout.write("CHANGED\t" + line + "\n")
-for old_disp, new_disp in conflicts:
-    sys.stdout.write("CONFLICT\t" + old_disp + "\t" + new_disp + "\n")
-'
-
-# The UNGATED skill-config-key migration (issue #216): create_issue -> spec. Same
-# both-present / example-default / conflict semantics as migrate_keys above, but read
-# from the map skill_config_keys block and run OUTSIDE the shipped-workflow freshness
-# gate — no workflow reads this key, so a consumer with stale workflows still gets it
-# renamed. Best-effort: an unreadable config or map writes nothing (exit 2).
+# The skill-config-key migration (issue #216): create_issue -> spec, read from the
+# map's skill_config_keys block. A superseded key whose new name is absent, or holds
+# the shipped example value, is renamed carrying the consumer value; both present
+# with a non-example new value is a conflict reported and left alone. Runs before
+# the backfill below so the merge finds nothing absent to graft. Best-effort: an
+# unreadable config or map writes nothing (exit 2).
 PRFLOW_MIGRATE_SKILL_PY='
 import json, sys
 sys.stdout.reconfigure(newline="\n")
@@ -845,10 +536,6 @@ if [ ! -f "$RENAME_MAP" ]; then
 elif ! command -v python3 >/dev/null 2>&1; then
   log "no working python3; skipping the superseded config-key migration and leaving $CONFIG unchanged (the backfill guard below still refuses to graft a new-name key beside a superseded one)."
 else
-  # UNGATED create_issue -> spec skill-config-key migration (issue #216), run before the
-  # gate below because no workflow reads it. Shares the rename-map + python3 preconditions
-  # of this else branch; touches only the create_issue/spec key, disjoint from the gated
-  # brand-key migration that follows.
   SKILL_MIG_TMP="$(mktemp)"; SKILL_MIG_ERR="$(mktemp)"
   skill_mig_rc=0
   skill_mig_out="$(python3 -c "$PRFLOW_MIGRATE_SKILL_PY" "$CONFIG" "$SKILL_MIG_TMP" "$RENAME_MAP" "$EXAMPLE" 2>"$SKILL_MIG_ERR")" || skill_mig_rc=$?
@@ -872,172 +559,12 @@ PRFLOW_SKILL_MIG_REPORT
       "could not compare the skill-migrated config against $CONFIG; leaving it unchanged."
   fi
   rm -f "$SKILL_MIG_TMP" "$SKILL_MIG_ERR"
-
-  # The gate. Exactly the two filenames install.sh ships.
-  gate_out=""
-  gate_rc=0
-  gate_out="$(python3 -c "$PRFLOW_WORKFLOW_SCAN_PY" \
-      "$TARGET_ROOT/.github/workflows/devflow.yml" \
-      "$TARGET_ROOT/.github/workflows/devflow-implement.yml" 2>&1)" || gate_rc=$?
-  if [ "$gate_rc" -eq 1 ]; then
-    log "NOT migrating superseded config keys: these shipped workflow or shared-action files still read the superseded names and would be left reading a config that moved out from under them — $(printf '%s' "$gate_out" | tr '\n' ' '). Run install.sh --apply to refresh them; for kept local edits, merge the workflow .prflow-new sidecars or .github/actions/read-project-config.prflow-new directory into the installed copies, then re-run."
-  elif [ "$gate_rc" -ne 0 ]; then
-    log "NOT migrating superseded config keys: the shipped-workflow freshness scan could not be performed${gate_out:+ ($gate_out)}. Run install.sh --apply to restore required files; for kept local edits, merge the workflow .prflow-new sidecars or .github/actions/read-project-config.prflow-new directory into the installed copies, then re-run. Refusing rather than reading a failed scan as a clean one."
-  else
-    MIGRATE_TMP="$(mktemp)"; MIGRATE_ERR="$(mktemp)"
-    trap 'rm -f "$MIGRATE_TMP" "$MIGRATE_ERR"' EXIT
-    mig_rc=0
-    mig_out="$(python3 -c "$PRFLOW_MIGRATE_PY" "$CONFIG" "$MIGRATE_TMP" "$RENAME_MAP" "$EXAMPLE" 2>"$MIGRATE_ERR")" || mig_rc=$?
-    if [ "$mig_rc" -ne 0 ]; then
-      mig_err="$(cat "$MIGRATE_ERR")"
-      log "superseded config-key migration could not read $CONFIG${mig_err:+ ($mig_err)}; leaving it unchanged."
-    else
-      # Report BEFORE the swap, so the lines are emitted even when the rewrite
-      # guard decides the canonical forms match and writes nothing.
-      while IFS="$(printf '\t')" read -r kind detail extra; do
-        [ -n "$kind" ] || continue
-        case "$kind" in
-          CHANGED)
-            log "migrated superseded config key in $CONFIG: $detail" ;;
-          CONFLICT)
-            log "NOT migrating $detail in $CONFIG: both it and $extra are present and $extra differs from the shipped example, so it is a deliberate edit this migration must not discard. Resolve it by hand — delete the $detail block to keep your $extra value, or delete the $extra block to have $detail migrated on the next run." ;;
-        esac
-      done <<PRFLOW_MIG_REPORT
-$mig_out
-PRFLOW_MIG_REPORT
-      rewrite_config_if_changed "$CONFIG" "$MIGRATE_TMP" \
-        "renamed superseded config keys in $CONFIG (your values carried across unchanged)." \
-        "could not compare the migrated config against $CONFIG; leaving it unchanged."
-    fi
-    rm -f "$MIGRATE_TMP" "$MIGRATE_ERR"
-    trap - EXIT
-  fi
-fi
-
-# ── Superseded VALUE / nested-key migration, and the residual notice (#1028) ─
-# The key migration above renames TOP-LEVEL keys and stops there, so a consumer's
-# config still spelt the superseded product name in its values and nested keys: the
-# `agent_overrides` `devflow:<leaf>` keys, the `workpad_marker` value, and the
-# `docs.labels` / `deferred.labels` provenance-label values. lib/migrate-config-values.py
-# renames those, so the config reads prflow / PRFlow throughout, and reports what
-# deliberately STAYS (the frozen `workflows.*` keys, plus a pointer to the separate
-# DEVFLOW_* environment freeze that no config migration can reach).
-#
-# It takes NO freshness gate, deliberately. The key migration needs one because the
-# trigger-time channel reads those key NAMES out of the workflow files, so a config that
-# moves ahead of a stale workflow is silently mis-read. These are values and nested keys
-# whose readers all dual-accept in both directions, so no such skew exists — including
-# resolve-implement-trigger.sh's self-trigger guard, which DERIVES the superseded marker
-# from the configured one and so keeps recognising a pre-rename workpad.
-#
-# ORDER IS LOAD-BEARING, for the same reason the key migration runs before the backfill:
-# renaming FIRST means the current-spelled entry already holds the consumer's value when
-# the deep merge runs, so the merge finds nothing absent to graft and tops the entry up
-# with the example's sibling defaults in that same run. Running this AFTER the backfill
-# instead was measured to leave the config unsettled for one extra run — the merge grafts
-# the whole example entry, this pass replaces it with the consumer's (narrower) one, and
-# the NEXT run's merge re-adds the siblings it dropped. The both-present arm still covers
-# a consumer whose config was grafted by an EARLIER run: that graft is on disk before this
-# pass starts, so the helper resolves it here rather than reporting a conflict that is not
-# one.
-#
-# Best-effort, like every other pass here: a missing python3, helper or rename map skips
-# it with a breadcrumb and leaves the config untouched. Every selection — what to rename,
-# what to refuse, what to report — is made inside python3 (a preflight-guaranteed tool),
-# never through a non-preflight PATH tool (tr/sed/wc/cut); guard-class 2.
-MIGRATE_VALUES="$SELF_DIR/../lib/migrate-config-values.py"
-if [ ! -f "$MIGRATE_VALUES" ] || [ ! -f "$RENAME_MAP" ]; then
-  log "value-migration helper or rename map not found next to the scaffolder; skipping the superseded config-value migration (is the plugin install complete?)."
-elif ! command -v python3 >/dev/null 2>&1; then
-  log "no working python3; skipping the superseded config-value migration and leaving $CONFIG unchanged."
-else
-  VALUES_TMP="$(mktemp)"; VALUES_ERR="$(mktemp)"
-  trap 'rm -f "$VALUES_TMP" "$VALUES_ERR"' EXIT
-  val_rc=0
-  val_out="$(python3 "$MIGRATE_VALUES" "$CONFIG" "$VALUES_TMP" "$RENAME_MAP" "$EXAMPLE" 2>"$VALUES_ERR")" || val_rc=$?
-  if [ "$val_rc" -ne 0 ]; then
-    val_err="$(cat "$VALUES_ERR")"
-    log "superseded config-value migration could not read $CONFIG${val_err:+ ($val_err)}; leaving it unchanged."
-  else
-    # Piped rather than fed from a heredoc: the report carries backticks and the
-    # scaffolder's other heredoc report uses an UNQUOTED delimiter, which would run
-    # them as command substitutions. A quoted delimiter cannot expand $val_out at all,
-    # so the pipe is the shape that both interpolates the report and treats it as data.
-    # The subshell is harmless here — the loop only logs and assigns nothing the caller
-    # reads back.
-    printf '%s\n' "$val_out" | while IFS="$(printf '\t')" read -r kind detail extra; do
-      [ -n "$kind" ] || continue
-      case "$kind" in
-        CHANGED)
-          log "migrated superseded config value in $CONFIG: $detail" ;;
-        CONFLICT)
-          log "NOT migrating the $detail override key in $CONFIG: both it and $extra are present and $extra is not the shipped example default, so it is a deliberate edit this migration must not discard. Resolve it by hand — delete whichever entry you do not want; both spellings resolve, and $extra is the one the engine resolves first." ;;
-        NOTE|ADVISORY)
-          log "$detail" ;;
-      esac
-    done
-    rewrite_config_if_changed "$CONFIG" "$VALUES_TMP" \
-      "renamed superseded values and nested keys in $CONFIG (every other value carried across unchanged)." \
-      "could not compare the value-migrated config against $CONFIG; leaving it unchanged."
-  fi
-  rm -f "$VALUES_TMP" "$VALUES_ERR"
-  trap - EXIT
-fi
-
-# The plugin version pin is REPORTED, never gated on. Its freshness is not
-# decidable here: the pin accepts a mutable branch name, the installed plugin tree
-# carries no .git to ask about ancestry, and install.sh fetches with --depth 1. A
-# gate on it would refuse on every real path and make the migration unreachable,
-# so this discloses instead of guessing (issue #988).
-if command -v python3 >/dev/null 2>&1 && [ -f "$CONFIG" ]; then
-  pin_value="$(PRFLOW_CFG="$CONFIG" python3 -c '
-import json, os, sys
-sys.stdout.reconfigure(newline="\n")
-try:
-    with open(os.environ["PRFLOW_CFG"], encoding="utf-8") as fh:
-        data = json.load(fh)
-except Exception:
-    sys.exit(0)
-if not isinstance(data, dict):
-    sys.exit(0)
-for key in ("prflow_version", "devflow_version"):
-    if isinstance(data.get(key), str) and data[key]:
-        sys.stdout.write(key + "=" + data[key])
-        break
-' 2>/dev/null || true)"
-  if [ -n "$pin_value" ]; then
-    # Stated as a CONDITIONAL, never as a finding about this pin. Whether a given ref
-    # predates the rename is not decidable here (it accepts a mutable branch name, the
-    # installed plugin tree carries no .git, and the installer fetch is --depth 1), so
-    # asserting it would be a guess — and a wrong one on the common path where
-    # /prflow:init has just stamped the current plugin version.
-    log "plugin version pin is $pin_value (reported, not checked — this helper cannot decide whether a ref predates the rename). IF that ref predates it, cloud runs vendor a plugin that resolves the superseded directory and key names, so those reads resolve to their defaults; advance it to a ref that contains the rename. install.sh --apply re-stamps a SHA-shaped pin automatically, and a deliberate branch or tag pin is preserved and is yours to move."
-  fi
-fi
-
-# Report, by name, any workflow file present on disk that install.sh does not ship
-# and therefore cannot refresh. Reported on EVERY run — not only when the config
-# still carries superseded keys — so the warning does not fall silent on the run
-# after the one that made those files stale (issue #988).
-if [ -f "$TARGET_ROOT/.github/workflows/devflow-review.yml" ]; then
-  log "devflow-review.yml is present in .github/workflows/ but is NOT shipped by install.sh, so no installer run can refresh it. If it still names the superseded state directory or vendored path, its helper invocations will not resolve after the migration — update or remove it by hand."
-  # #1041: devflow-review.yml is the ONE retained reader of a MIGRATED config
-  # sub-key — it reads `.workflows["devflow-review"] // false`. The freshness gate
-  # scans only the two SHIPPED workflows (install.sh cannot refresh a withheld file,
-  # so gating on it would block the whole config-key migration forever), so the
-  # devflow-review -> prflow-review rename is NOT coordinated with this file the way
-  # the shipped workflows are. When the migration moves the key, this retained file
-  # reads the now-absent old key as `false` and the auto-review tier silently stops.
-  # That silent disable is the exact hazard #1041 exists to prevent, so surface it
-  # LOUDLY by name rather than letting it pass — the retained file's own review-key
-  # rename is the operator's to do by hand.
-  log "  ALSO: devflow-review.yml reads the workflows.devflow-review config toggle, which #1041 renamed to workflows.prflow-review. The freshness gate cannot refuse on an unshipped file, so once your config migrates to workflows.prflow-review this retained workflow reads the now-absent old key as false and its auto-review silently stops. Update devflow-review.yml to read .workflows[\"prflow-review\"], or remove the retained file by hand."
 fi
 
 # Backfill newly-introduced keys into an EXISTING config.json. A recursive
 # deep-merge ($example * $config) adds any key present in the example but absent
 # from the repo's config — at any nesting depth (e.g. prflow_implement.update_branch_checkpoints)
-# — so an in-place upgrade (re-run install.sh / /devflow:init) lets adopters
+# — so an in-place upgrade (re-run install.sh / /prflow:init) lets adopters
 # discover and opt into new features instead of silently drifting behind the
 # example. jq's `*` recurses objects with the RIGHT operand winning, so a value
 # the user already set is never overwritten and an array they already have
@@ -1061,41 +588,26 @@ else
   BACKFILL_TMP="$(mktemp)"; BACKFILL_ERR="$(mktemp)"
   trap 'rm -f "$BACKFILL_TMP" "$BACKFILL_ERR"' EXIT
   if ! "$DEVFLOW_JQ" -n --slurpfile ex "$EXAMPLE" --slurpfile cfg "$CONFIG" \
-        --slurpfile ren "$RENAME_MAP" \
-        --argjson have_map "$([ -f "$RENAME_MAP" ] && echo true || echo false)" '
+        --slurpfile ren "$RENAME_MAP" '
         ($cfg[0]) as $orig
-        | (if $have_map then (($ren[0].config_keys // {}) + ($ren[0].skill_config_keys // {})) else {} end) as $renames
-        | (if $have_map then ($ren[0].workflows_config_keys // {}) else {} end) as $wfrenames
+        | ($ren[0].skill_config_keys // {}) as $renames
         | ($ex[0] * $cfg[0])
-        # SUPERSEDED-KEY ANTI-GRAFT GUARD (issues #988, #1002). The deep merge adds
-        # any key the example has and the config lacks, so once the example carries
-        # the new names it would create every new block holding EXAMPLE DEFAULTS
-        # beside the consumers untouched superseded blocks -- readers would then
-        # resolve the new key and get defaults instead of the values that are right
-        # there. Drop any new-name key the merge grafted while its superseded
-        # counterpart is still present in the ORIGINAL config. Keying on $orig (not
-        # on the merged result) is what makes this hold on every path: the migration
-        # path (nothing left to guard), the refusal path, and the path where the
-        # migration was skipped. When jq itself is unusable the whole backfill is
-        # skipped, so no graft is possible there either.
+        # SUPERSEDED-KEY ANTI-GRAFT GUARD (issues #988, #216). The deep merge adds
+        # any key the example has and the config lacks, so it would create a new
+        # block holding EXAMPLE DEFAULTS beside the consumers untouched superseded
+        # block -- readers would then resolve the new key and get defaults instead
+        # of the values that are right there. Drop any new-name key the merge
+        # grafted while its superseded counterpart is still present in the ORIGINAL
+        # config. Keying on $orig (not on the merged result) is what makes this hold
+        # on the migration path (nothing left to guard), the conflict path, and the
+        # path where a missing python3 skipped the migration. With no rename map the
+        # --slurpfile load fails and the backfill leaves the config unchanged, and
+        # when jq itself is unusable the backfill is skipped, so no graft is possible.
         | reduce ($renames | to_entries[]) as $pair (.;
             if ($orig | has($pair.key)) and (($orig | has($pair.value)) | not)
-            then del(.[$pair.value]) else . end)
-        # NESTED workflows.* anti-graft (issue #1041). Same shape as the top-level
-        # guard, scoped to the workflows block: drop a grafted workflows.<new> the
-        # merge added while the ORIGINAL config still carries workflows.<old>, so a
-        # deliberate valid-falsy workflows.devflow:false is never shadowed by a
-        # grafted workflows.prflow:true (issue #312). Guards $orig.workflows being a
-        # non-object.
-        | if (.workflows | type) == "object" then
-            .workflows = (reduce ($wfrenames | to_entries[]) as $pair (.workflows;
-              if (($orig.workflows | type) == "object")
-                 and ($orig.workflows | has($pair.key))
-                 and (($orig.workflows | has($pair.value)) | not)
-              then del(.[$pair.value]) else . end))
-          else . end' \
+            then del(.[$pair.value]) else . end)' \
         > "$BACKFILL_TMP" 2>"$BACKFILL_ERR"; then
-    # A genuine merge failure (odd jq build, OOM, corrupt template) is logged and
+    # A genuine merge failure (odd jq build, OOM, corrupt template, missing rename map) is logged and
     # skipped — never masked as a silent no-op, and never aborts the scaffold. The
     # captured jq stderr is surfaced so the failure mode is actionable rather than
     # a fixed, ambiguous "(jq error)".
@@ -1200,7 +712,7 @@ fi
 # the matching per-language presets into config.json (idempotent union — safe
 # whether config.json was just scaffolded or kept). Lives in its own script so
 # the dumb file-copy above stays inspection-free; best-effort, so a missing jq
-# never blocks the scaffold. Both entry points (install.sh + /devflow:init)
+# never blocks the scaffold. Both entry points (install.sh + /prflow:init)
 # reach it through here, so detection can't drift between them.
 DETECT="$SELF_DIR/detect-project-tools.sh"
 if [ -x "$DETECT" ]; then

@@ -251,8 +251,8 @@ test the PR's own diff added or modified whose claim is untrue — stale, contra
 contradicts another part of this change. A finding asserting such an artifact untrue enters. Test
 every other Phase-3 finding about such an artifact, whatever its chip: read the symbol, command or
 code path it describes at `{VIEW_HEAD}/<stored_path>` (a base-state claim at
-`{VIEW_BASE}/<stored_path>`; `CLAUDE.md`, `AGENTS.md` and any path under a `.claude/` directory add
-`.src`), never the working tree. For a missing file run
+`{VIEW_BASE}/<stored_path>`), with `<stored_path>` from that view's `inventory.json`, never the
+working tree. For a missing file run
 `grep -c -F '"path": "<JSON-escaped repository path>", "stored_path": null, "kind": "deleted"' <view-dir>/inventory.json`,
 writing each `'` in the path as `'\''`: above 0 is proven absent; anything else is unread. It
 enters only when the check demonstrates a falsehood; an unread or inconclusive check leaves it as

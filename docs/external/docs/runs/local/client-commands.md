@@ -95,4 +95,4 @@ See [Cloud Triggers](/docs/runs/cloud/triggers) for the full comment rules.
 
 ## Use the Current Namespace
 
-Use the `prflow:` namespace for local skills: `/prflow:` in Claude Code and `$prflow:` in Codex. GitHub comment triggers continue to use `/prflow:`. The older `/devflow:` spelling is still accepted as a compatibility alias for GitHub comment triggers, where it is normalized to the current form. Do not use it in new documentation, scripts or automation.
+Use the `prflow:` namespace for local skills: `/prflow:` in Claude Code and `$prflow:` in Codex. GitHub comment triggers use `/prflow:` too.

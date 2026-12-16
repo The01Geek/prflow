@@ -44,7 +44,7 @@ try:
     from ancestor_config import warn_ancestor_config as _warn_ancestor_config
     from state_dir import resolve_state_dir as _resolve_state_dir
 except Exception:  # pragma: no cover - partial-copy / exec'd-source arm
-    def _resolve_state_dir(repo_root, stream=None):
+    def _resolve_state_dir(repo_root):
         return str(Path(repo_root) / ".prflow")
 
     def _warn_ancestor_config(repo_root, reader, remedy="", stream=None):
@@ -235,22 +235,9 @@ def _repo_full(api_fail_code=1):
 
 _DEFAULT_WORKPAD_MARKER = '<!-- prflow:workpad -->'
 
-# Read prflow/devflow namespaces per record: one live body may carry both.
-# Keep the legacy alternative until lib/rename-map.json's retirement criterion
-# is met; renaming the product does not rewrite existing GitHub comments.
 _MARKER_NS_CURRENT = '<!-- prflow:'
-_MARKER_NS_SUPERSEDED = '<!-- devflow:'
-# The regex-source form of the same alternation, for the record grammars below.
-_MARKER_NS_RE = r'<!-- (?:pr|dev)flow:'
-
-
-def _marker_variants(marker: str) -> tuple[str, ...]:
-    """Return both namespace spellings for built-in markers, or a custom marker alone."""
-    if marker.startswith(_MARKER_NS_CURRENT):
-        return (marker, _MARKER_NS_SUPERSEDED + marker[len(_MARKER_NS_CURRENT):])
-    if marker.startswith(_MARKER_NS_SUPERSEDED):
-        return (marker, _MARKER_NS_CURRENT + marker[len(_MARKER_NS_SUPERSEDED):])
-    return (marker,)
+# The regex-source form of the same prefix, for the record grammars below.
+_MARKER_NS_RE = r'<!-- prflow:'
 
 
 def _workpad_marker(explicit=None):
@@ -272,7 +259,7 @@ def _workpad_marker(explicit=None):
         config_file = Path(_resolve_state_dir(str(cwd))) / 'config.json'
         # Warn only when neither git root nor .prflow/ resolves; include git's stderr.
         # A root without config is the normal, silent unconfigured case.
-        if not (cwd / '.prflow').is_dir() and not (cwd / '.devflow').is_dir():
+        if not (cwd / '.prflow').is_dir():
             sys.stderr.write(
                 f"workpad.py: could not resolve a git repo root"
                 f"{_git_root_error_suffix()} and no .prflow/ at {str(cwd)!r}; "
@@ -372,7 +359,7 @@ def _find_workpad_comment(cmd, repo, issue, marker, api_fail_code=1,
             # Canonicalize before the marker test AND before returning, so every
             # consumer of the returned comment reads an LF-only body (issue #349).
             c['body'] = _canonicalize_body(c.get('body') or '')
-            if c['body'].startswith(_marker_variants(marker)):
+            if c['body'].startswith(marker):
                 if not collect_all:
                     return c
                 matches.append(c)
@@ -1750,27 +1737,17 @@ def _single_section_content(
     return hits[0] if len(hits) == 1 else None
 
 
-# The reflection-section heading: current spelling first, superseded second.
-# Renaming either literal breaks the dual read-through, so a legacy workpad would
-# lose its reflections (see docs/internal/naming.md for the read-through policy).
 _REFLECTION_HEADING = 'PRFlow Reflections'
-_REFLECTION_HEADING_SUPERSEDED = 'Devflow Reflection'
 
 
 def _find_reflection_section(sections: list[tuple[str, str]]) -> int | None:
-    """Find the current reflection heading first, falling back to the legacy spelling."""
-    idx = _find_section(sections, _REFLECTION_HEADING)
-    if idx is None:
-        idx = _find_section(sections, _REFLECTION_HEADING_SUPERSEDED)
-    return idx
+    """Find the reflection section."""
+    return _find_section(sections, _REFLECTION_HEADING)
 
 
 def _single_reflection_content(sections: list[tuple[str, str]]) -> str | None:
-    """Content of the one reflection section under either spelling (current first)."""
-    content = _single_section_content(sections, _REFLECTION_HEADING)
-    if content is None:
-        content = _single_section_content(sections, _REFLECTION_HEADING_SUPERSEDED)
-    return content
+    """Content of the one reflection section."""
+    return _single_section_content(sections, _REFLECTION_HEADING)
 
 
 def _progress_content_or_none(body: str) -> str | None:
@@ -2979,11 +2956,8 @@ def _insert_reflection_bullet(inner: str, kind: str, text: str) -> str:
 
 
 def _append_reflection(content: str, kind: str, text: str) -> str:
-    """Insert a grouped reflection bullet into the section. New workpads write the
-    section un-wrapped, so the bullet is grouped in place. A legacy workpad created
-    before the rename still carries the old `<details>` collapse, so this stays
-    `<details>`-aware: it reuses _split_details/_rewrap_details to insert *inside*
-    that block (before `</details>`), keeping the collapsible region intact."""
+    """Insert a grouped reflection bullet into the section, inside its `<details>`
+    block (before `</details>`) when the section carries one."""
     head, inner, tail = _split_details(content)
     new_inner = _insert_reflection_bullet(inner, kind, text)
     if head is None:
@@ -3283,10 +3257,7 @@ def _plan_buffer_replay(comment_id, body, args,
                     and rfl not in add_reflections):
                 add_reflections[rfl] = rec_kind
     notes_replayable = '## Progress' in body
-    reflections_replayable = (
-        f'## {_REFLECTION_HEADING}' in body
-        or f'## {_REFLECTION_HEADING_SUPERSEDED}' in body
-    )
+    reflections_replayable = f'## {_REFLECTION_HEADING}' in body
     if add_notes and notes_replayable:
         args.note = list(args.note or []) + add_notes
     if add_reflections and reflections_replayable:
@@ -3404,7 +3375,7 @@ def _verify_cached_comment(comment_id, issue, marker):
     # Canonicalize before the marker test AND before returning, so the caller reads
     # an LF-only body (issue #349).
     comment['body'] = _canonicalize_body(comment.get('body') or '')
-    if not comment['body'].startswith(_marker_variants(marker)):
+    if not comment['body'].startswith(marker):
         return None
     if not _issue_url_names_issue(comment.get('issue_url'), issue):
         return None
@@ -4209,16 +4180,10 @@ def _compact_notes_region(lines):
     """Locate the sole Notes region in the sole reflection section, or None.
     Action/Improvement bullets feed retrospective friction and must not move.
     A legacy details closing tag ends the region."""
-    section = None
-    for name in (_REFLECTION_HEADING, _REFLECTION_HEADING_SUPERSEDED):
-        hits = _compact_heading_hits(lines, name)
-        if len(hits) == 1:
-            section = _compact_section_bounds(lines, hits[0] + 1)
-            break
-        if hits:
-            return None
-    if section is None:
+    hits = _compact_heading_hits(lines, _REFLECTION_HEADING)
+    if len(hits) != 1:
         return None
+    section = _compact_section_bounds(lines, hits[0] + 1)
     heading = _SUBSECTION_HEADINGS['notes']
     hits = [i for i in range(*section) if lines[i].strip() == heading]
     if len(hits) != 1:
@@ -4257,11 +4222,9 @@ def _compact_bullets_in(lines, region, bullet_re):
 def _compact_is_protected(text: str) -> bool:
     """True when a bullet carries a PRFlow marker anywhere in its text.
 
-    Every machine-read workpad record is a marker inside a `## Progress` bullet and
-    several are recognized only as that bullet's TAIL, so moving one unregisters the
-    record. Both namespaces are protected: a legacy workpad's records carry the
-    superseded spelling, and the readers still resolve it."""
-    return _MARKER_NS_CURRENT in text or _MARKER_NS_SUPERSEDED in text
+    A machine-read `## Progress` record is a marker inside its bullet, and several are
+    recognized only as that bullet's TAIL, so moving one unregisters the record."""
+    return _MARKER_NS_CURRENT in text
 
 
 def _compact_status_line(body: str):
@@ -4338,7 +4301,7 @@ def _compose_overflow_append(comments, marker, status_line, selected):
         return None
     lines = newest['body'].split('\n')
     if (not isinstance(newest.get('html_url'), str) or not newest['html_url']
-            or len(lines) < 3 or lines[1] not in _marker_variants(marker)
+            or len(lines) < 3 or lines[1] != marker
             or not _STATUS_VALUE_RE.match(lines[2])):
         return None
     lines[2] = status_line
@@ -4565,10 +4528,8 @@ _VERIFICATION_FLIGHT_DIRNAME = os.path.join('.prflow', 'tmp', 'verification-flig
 _COMPLETION_MARKER_KEY_PREFIX = 'completion-verification:'
 # A flight key is a sha256 hex digest; a non-hex value is a malformed marker.
 _COMPLETION_FLIGHT_KEY_RE = re.compile(r'\A[0-9a-f]{16,}\Z')
-# Both the current `prflow:` and the superseded `devflow:` checkpoint spellings are
-# read per-record (issue #1003 renamed the marker namespace and rewrites no history).
 _COMPLETION_MARKER_RE = re.compile(
-    r'<!--\s*(?:pr|dev)flow:checkpoint\s+completion-verification:([^\s]+?)\s*-->'
+    _MARKER_NS_RE + r'checkpoint completion-verification:([^\s]+?) -->'
 )
 _COMPLETION_VALIDATOR_CACHE = None
 
@@ -4621,13 +4582,8 @@ def _strip_completion_marker_rows(content: str) -> str:
 # Local CI evidence uses a distinct completion-ci key with encoded JSON
 # (head, tier, run URL, checks), validated offline by the sibling validator.
 _COMPLETION_CI_MARKER_KEY_PREFIX = 'completion-ci:'
-# Composed from `_MARKER_NS_RE` (as the review-coverage grammars are) rather than
-# re-spelling the `(?:pr|dev)flow` alternation, so the confirmation-gated retirement
-# of the superseded `devflow:` spelling reaches this grammar too. That constant fixes
-# the single space `_checkpoint_marker` writes, so this matcher is stricter than the
-# older hand-rolled `_COMPLETION_MARKER_RE` — the safe direction, since a marker shape
-# this gate cannot read is unestablished (refusing the Complete write, never admitting
-# it). Both spellings are still read per record (#1003).
+# Like every family the free-text screen guards, this matches only the spacing
+# `_checkpoint_marker` writes: a looser reader would admit a marker the screen misses.
 _COMPLETION_CI_MARKER_RE = re.compile(
     _MARKER_NS_RE + r'checkpoint completion-ci:([^\s]+?) -->'
 )
@@ -4849,8 +4805,7 @@ def _strip_resume_point_marker_rows(content: str) -> str:
 # read a terminal LIVE Status to tell a terminal re-trigger from a mid-flight resume:
 # the reset must record the prior terminal word into this durable ## Progress marker,
 # which Phase 1.3 reads (falling back to the live Status when absent) and consumes.
-# Payload is the whitespace-free Status word, so it needs no base64 encoding; both
-# prflow:/devflow: spellings read (#1003).
+# Payload is the whitespace-free Status word, so it needs no base64 encoding.
 _PRIOR_STATUS_MARKER_KEY_PREFIX = 'prior-status:'
 _PRIOR_STATUS_MARKER_RE = re.compile(
     _MARKER_NS_RE + r'checkpoint prior-status:([^\s]+?) -->'
@@ -5222,8 +5177,7 @@ def _normalize_roster_member(member: str) -> str:
 
 
 _REVIEW_ROSTER_KEY_PREFIX = 'review-roster:'
-# Composed from `_MARKER_NS_RE` like the coverage grammars, so the confirmation-gated
-# retirement of the superseded namespace reaches it too. The capture holds the combined
+# Composed from `_MARKER_NS_RE` like the coverage grammars. The capture holds the combined
 # `_encode_reuse_roster` payload (`<member>.<status>` pairs joined by '_'), decoded by
 # `_decode_roster_payload`.
 _REVIEW_ROSTER_MARKER_RE = re.compile(
@@ -6001,8 +5955,8 @@ _RESERVED_CHECKPOINT_KEY_PREFIXES = (
 
 
 # The free-text guard's per-family screens (issue #321): derived from
-# `_RESERVED_CHECKPOINT_KEY_PREFIXES` and `_MARKER_NS_RE` so both marker namespaces are
-# covered and a family added to that list is screened with no edit here. Each prefix ends
+# `_RESERVED_CHECKPOINT_KEY_PREFIXES` and `_MARKER_NS_RE` so a family added to that
+# list is screened with no edit here. Each prefix ends
 # in `:`, so a family whose name is a prefix of another (`review-coverage:` vs.
 # `review-coverage-disposition:`) cannot cross-match — the colon is a boundary.
 _RESERVED_CHECKPOINT_MARKER_SCREENS = tuple(
@@ -6013,7 +5967,7 @@ _RESERVED_CHECKPOINT_MARKER_SCREENS = tuple(
 
 def _reserved_checkpoint_marker_owner(text: str | None) -> str | None:
     """Return the owning flag of the first reserved checkpoint family whose marker
-    appears anywhere in `text` (either marker namespace), else None. The note-text
+    appears anywhere in `text`, else None. The note-text
     guard and the two exempted-producer operand screens all read this, so one list —
     `_RESERVED_CHECKPOINT_KEY_PREFIXES` — drives both the key guard and the note-text
     guard."""
@@ -6111,14 +6065,13 @@ def _completion_evidence_verdict(args, progress_content: str) -> None:
 
 
 def _required_artifact_verdict(progress_content: str) -> None:
-    """Require a Progress marker for each declared artifact, using either namespace
-    and any accepting clean/tier-refused key. Pure validation: raise _UpdateError
+    """Require a Progress marker for each declared artifact, using any accepting
+    clean/tier-refused key. Pure validation: raise _UpdateError
     before PATCH; repairs belong to producers."""
     for artifact in _REQUIRED_ARTIFACTS:
         present = any(
-            progress_content.count(variant) > 0
+            progress_content.count(_checkpoint_marker(key)) > 0
             for key in artifact['accept_keys']
-            for variant in _marker_variants(_checkpoint_marker(key))
         )
         if not present:
             raise _UpdateError(
@@ -6418,13 +6371,10 @@ def _announce_progress_repair() -> None:
     )
 
 
-# Both marker spellings of every declared key, derived once at import from the key
-# set above — never a transcribed literal, so adding a key extends the strip by
-# construction. The dual spelling is the #1003 rename read-through: a row written
-# before the rename is still this attempt's inheritance.
-_REQUIRED_ARTIFACT_MARKER_VARIANTS = tuple(
-    v for key in _REQUIRED_ARTIFACT_CHECKPOINT_KEYS
-    for v in _marker_variants(_checkpoint_marker(key))
+# The marker of every declared key, derived once at import from the key set above —
+# never a transcribed literal, so adding a key extends the strip by construction.
+_REQUIRED_ARTIFACT_MARKERS = tuple(
+    _checkpoint_marker(key) for key in _REQUIRED_ARTIFACT_CHECKPOINT_KEYS
 )
 
 
@@ -6437,10 +6387,10 @@ _ATTEMPT_CHECKPOINT_MARKER_RE = re.compile(
 
 
 def _strip_required_artifact_checkpoint_rows(content: str) -> str:
-    """Strip inherited required-artifact keys in either namespace.
+    """Strip inherited required-artifact keys.
     The declared keys exclude gha run-scoped rows, which remain untouched."""
     kept = [ln for ln in content.splitlines(keepends=True)
-            if not any(v in ln for v in _REQUIRED_ARTIFACT_MARKER_VARIANTS)]
+            if not any(v in ln for v in _REQUIRED_ARTIFACT_MARKERS)]
     return ''.join(kept)
 
 
@@ -6644,12 +6594,9 @@ def _plan_checkpoints(body: str, checkpoint_reqs,
     #    or a structural failure (outside Progress / duplicate).
     inserts: list[tuple[str, str]] = []
     for key, text in checkpoint_reqs:
-        # Both spellings, summed: a checkpoint row written before the rename
-        # still counts, so a post-rename replay of the same key is a no-op
-        # rather than a duplicate row (issue #1003).
-        variants = _marker_variants(_checkpoint_marker(key))
-        total = sum(body.count(v) for v in variants)
-        in_prog = sum(prog_content.count(v) for v in variants)
+        marker = _checkpoint_marker(key)
+        total = body.count(marker)
+        in_prog = prog_content.count(marker)
         if total != in_prog:
             raise _UpdateError(
                 f"{flag} key {key!r} marker appears outside the "
@@ -7759,7 +7706,7 @@ def _apply_mutations(body: str, args, failed_ticks) -> str:
             if _ATTEMPT_CHECKPOINT_MARKER_RE.search(_joined) else []
         )
         _survivors = _rc_survivors + sorted(
-            v for v in _REQUIRED_ARTIFACT_MARKER_VARIANTS
+            v for v in _REQUIRED_ARTIFACT_MARKERS
             if v in _join_sections(preamble, sections)
         )
         if _survivors:
@@ -7793,8 +7740,7 @@ def _apply_mutations(body: str, args, failed_ticks) -> str:
             raise _UpdateError("section '## Progress' not found")
         heading, content = sections[idx]
         if replace_writes:
-            _replaced = [v for k, _t in replace_writes
-                         for v in _marker_variants(_checkpoint_marker(k))]
+            _replaced = [_checkpoint_marker(k) for k, _t in replace_writes]
             content = ''.join(ln for ln in content.splitlines(keepends=True)
                               if not any(v in ln for v in _replaced))
         if resume_point_payload:
@@ -7970,7 +7916,7 @@ def _build_parser():
     # (rather than via the DEVFLOW_WORKPAD_MARKER env var, which forced a
     # leading env-assignment onto the command) keeps the helper path as the
     # command prefix so the cloud allow-list rule `Bash(.../workpad.py:*)`
-    # still matches — /devflow:review relies on this for its
+    # still matches — /prflow:review relies on this for its
     # `<!-- prflow:review-progress -->` comment.
     _marker_help = (
         'Marker comment that tags this workpad. Overrides the '

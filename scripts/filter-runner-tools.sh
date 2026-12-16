@@ -8,7 +8,7 @@
 # build/verify commands were appended to the read-only `review` profile in the
 # review-runner workflow (devflow-runner.yml, since removed with that tier). It
 # strips the categorically-unrecoverable
-# tier no matter what /devflow:init's LLM enrichment or a later hand-edit wrote:
+# tier no matter what /prflow:init's LLM enrichment or a later hand-edit wrote:
 # tree-mutation tools (Edit/Write/MultiEdit/NotebookEdit) and any Bash entry that
 # can reach a raw shell / eval / privilege binary. The fast-feedback `denylisted`
 # jq mirror in scripts/detect-project-tools.sh applies the same rules, but this
