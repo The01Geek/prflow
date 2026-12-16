@@ -181,19 +181,14 @@ emit() { printf '%s=%s\n' "$1" "$2"; }
 # in-flight status line it carries until the Phase-4 terminal flip. Kept identical
 # to skills/review/phases/phase-0-3-5-progress-comment.md's template (lib/test/run.sh pins the agreement).
 PROGRESS_MARKER='<!-- prflow:review-progress'
-# PRFlow writes the current spelling; every artifact created before the rename carries the superseded one and no body is rewritten, so readers accept BOTH (issue #1003).
-PROGRESS_MARKER_SUPERSEDED='<!-- devflow:review-progress'
 INFLIGHT_STATUS='🚀 Reviewing'
 # The seed-time head producer key (issue #1010), kept identical to the marker line
-# skills/review/phases/phase-0-3-5-progress-comment.md's template carries. Newly minted in the
-# `prflow:` namespace: it has no pre-rename history, so there is deliberately NO
-# superseded spelling and no dual-form reader here. A pre-#1010 comment carries no
-# such key at all, which is the fail-open arm below, not a spelling question.
+# skills/review/phases/phase-0-3-5-progress-comment.md's template carries. A pre-#1010
+# comment carries no such key at all, which is the fail-open arm below.
 SEEDED_HEAD_MARKER='<!-- prflow:review-seeded-head'
 # The marker a stall-backstop review auto-resume comment carries (kept identical
 # to the marker scripts/request-review-backstop.sh produces; pinned agreeing).
 BACKSTOP_MARKER='<!-- prflow:review-backstop'
-BACKSTOP_MARKER_SUPERSEDED='<!-- devflow:review-backstop'
 # The marker scripts/post-ci-review-trigger.sh posts when a head's CI goes green
 # (pinned agreeing).
 CI_TRIGGER_MARKER='<!-- prflow:ci-review-trigger sha='
@@ -202,16 +197,16 @@ mode="${MODE:-detect}"
 
 # ── notice composition ──────────────────────────────────────────────────────
 # CRITICAL: every notice body must carry NO PRFlow trigger phrase (no `/prflow:`,
-# `/devflow:`, `@claude`). Under the optional App token this comment fires a real
+# `@claude`). Under the optional App token this comment fires a real
 # issue_comment event, so a trigger substring here would re-enter the gate and
-# loop. The legacy causes name the `PRFlow Review` check + its Re-run button
+# loop. The legacy causes name the `Devflow Review` check + its Re-run button
 # because on a consumer whose installed copy predates the withheld tier those are
 # the reader's real actions; the in-flight-review cause names its own reason.
 if [ "$mode" = "notice" ]; then
   head7="${HEAD:0:7}"
   case "${CAUSE:-}" in
     legacy-check-run|legacy-workflow-run)
-      emit notice "ℹ️ An automated **PRFlow Review** is already running for this commit (\`${head7}\`). Skipping this manual review command to avoid a duplicate review and double comments. Use the **Re-run** button on the \`PRFlow Review\` check if you need to re-review." ;;
+      emit notice "ℹ️ An automated review is already running for this commit (\`${head7}\`). Skipping this manual review command to avoid a duplicate review and double comments. Use the **Re-run** button on the \`Devflow Review\` check if you need to re-review." ;;
     inflight-review)
       emit notice "ℹ️ A review of this commit (\`${head7}\`) is already in progress. Skipping this duplicate review command so the commit receives a single review — the in-progress review will post its verdict when it finishes. This check is commit-scoped: a review of a different commit is never skipped, so after pushing you can ask again and the new commit gets its own review." ;;
     *)
@@ -233,7 +228,7 @@ case "${TRIGGER_BODY:-}" in
     echo "::notice::dedupe-review: triggering comment carries the ci-review-trigger marker (the review requested when CI passed); not suppressing." >&2
     emit suppress false
     exit 0 ;;
-  *"$BACKSTOP_MARKER"*|*"$BACKSTOP_MARKER_SUPERSEDED"*)
+  *"$BACKSTOP_MARKER"*)
     echo "::notice::dedupe-review: triggering comment carries the review-backstop marker (a no-verdict auto-resume); not suppressing." >&2
     emit suppress false
     exit 0 ;;
@@ -332,12 +327,11 @@ decision="$("$DEVFLOW_JQ" -r \
   --argjson fixed_now "${DEDUPE_NOW_EPOCH:-0}" \
   --argjson window "$window_s" \
   --arg marker "$PROGRESS_MARKER" \
-  --arg marker_superseded "$PROGRESS_MARKER_SUPERSEDED" \
   --arg status "$INFLIGHT_STATUS" \
   --arg seedmarker "$SEEDED_HEAD_MARKER" \
   --arg seedmatch "$seed_match" \
   --arg runself "run=${run_id}-" '
-  def isprogress: ((.body // "") | type == "string") and (((.body // "") | contains($marker)) or ((.body // "") | contains($marker_superseded))) and ((.body // "") | contains($status)) and ((.user.type // "") == "Bot");
+  def isprogress: ((.body // "") | type == "string") and ((.body // "") | contains($marker)) and ((.body // "") | contains($status)) and ((.user.type // "") == "Bot");
   def notself: ((.body // "") | contains($runself)) | not;
   def freshdate: (.updated_at // null) | (type == "string") and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T");
   def haskey: ((.body // "") | contains($seedmarker));

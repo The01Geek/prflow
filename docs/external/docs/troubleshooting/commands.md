@@ -29,8 +29,6 @@ codex plugin list --marketplace devflow-marketplace --json # Codex
 
 If `prflow` is missing or disabled, follow [Installation Problems](/docs/troubleshooting/installation). If it is loaded, start a new session or chat and try again. Claude Code can also run `/reload-plugins`.
 
-The older `/devflow:<skill>` spellings are still accepted, so an old habit or an old comment still works. They are permanent aliases, not a sign that something is out of date.
-
 </Accordion>
 
 <Accordion title="GitHub operations fail">

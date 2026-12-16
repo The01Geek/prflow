@@ -135,7 +135,7 @@
 # and a consumer who symlinks outward is only reaching into their own repo.
 #
 # WHOSE bytes those are is a property of the caller's environment, not of this
-# helper, and it differs by tier. On the local, interactive, and /devflow:implement
+# helper, and it differs by tier. On the local, interactive, and /prflow:implement
 # tiers the directory is the consumer's own checked-out repo, so the arguments are the
 # only attacker-influenceable input (a skill could be coaxed to pass an unexpected
 # value) and the file's bytes are trusted. On the cloud REVIEW tier that premise does
@@ -173,10 +173,9 @@
 
 set -euo pipefail
 
-# State-directory resolution (issue #1002): canonical .prflow/, with the LOUD
-# transitional fallback to a superseded .devflow/ when only that one is present.
-# Guarded source (the lib/resolve-jq.sh discipline): a partially-copied deployment
-# degrades to the canonical name with a breadcrumb instead of aborting under `set -e`.
+# State-directory resolution. Guarded source (the lib/resolve-jq.sh discipline): a
+# partially-copied deployment degrades to .prflow/ with a breadcrumb instead of
+# aborting under `set -e`.
 # Self-directory anchor. `dirname` is NOT one of the tools lib/preflight.sh
 # guarantees, and under `set -e` its failing command substitution aborts the read
 # before a caller default is emitted — so this uses the dirname-free spelling of
@@ -190,7 +189,7 @@ if [ -f "$_LPE_SELF_DIR/../lib/resolve-state-dir.sh" ] \
    && type prflow_state_dir >/dev/null 2>&1; then
   :
 else
-  echo "prflow: resolve-state-dir.sh not found in ../lib relative to ${BASH_SOURCE[0]} — using the canonical .prflow/ with no transitional fallback" >&2
+  echo "prflow: resolve-state-dir.sh not found in ../lib relative to ${BASH_SOURCE[0]} — using .prflow/" >&2
   prflow_state_dir() { printf '%s' "${1:-}/.prflow"; }
 fi
 
@@ -472,11 +471,7 @@ else
         # tree". Don't assert "not in a git repo"; report that the root could not be
         # resolved and surface git's own stderr (re-run on this rare path only; `|| true`
         # keeps it set -e-safe).
-        # Probe BOTH names: a consumer who has not run /prflow:init yet carries only
-        # the superseded directory, and naming a path they were never told to create
-        # would misdirect them. The state-dir resolver picks which one is used and
-        # breadcrumbs the superseded one itself.
-        if [ ! -d "${_devflow_root}/.prflow" ] && [ ! -d "${_devflow_root}/.devflow" ]; then
+        if [ ! -d "${_devflow_root}/.prflow" ]; then
             _git_err="$(git rev-parse --show-toplevel 2>&1 >/dev/null)" || true
             echo "load-prompt-extension.sh: could not resolve a git repo root${_git_err:+ (git: ${_git_err})} and no .prflow/ at '${_devflow_root}'; no extension loaded" >&2
         fi
@@ -517,8 +512,7 @@ fi
 # `<old-name>.md` there (then the superseded prompt-extensions/ directory), emitting a
 # stderr breadcrumb telling the consumer to rename it and naming /prflow:init as the
 # migration. Canonical name first, superseded only when canonical is absent, a
-# breadcrumb on every fallback — the same shape as the `.devflow/` state-directory
-# read-through (lib/resolve-state-dir.sh). The selection is decided with file tests
+# breadcrumb on every fallback. The selection is decided with file tests
 # and `case` only (never tr/sed/cut/head), per the repo's non-preflight-PATH-tool
 # rule, so a missing tool cannot silently empty it. Whatever shape the superseded
 # entry has (regular file, directory, broken symlink) is then judged by the SAME

@@ -11,7 +11,7 @@
 #   prepare-harness-floor.sh <execution_file> <command> <candidate_number> <cost_out_file>
 #
 #   <execution_file>   claude-code-action's steps.claude.outputs.execution_file path.
-#   <command>          the gate's resolved command (a full `/devflow:<class> [N]`
+#   <command>          the gate's resolved command (a full `/prflow:<class> [N]`
 #                      string on devflow.yml, or the bare class `implement` on
 #                      devflow-implement.yml). The class and an explicit trailing PR
 #                      number are parsed from it.
@@ -215,12 +215,9 @@ _native_session_cost_fallback() {
 
 # ── Normalize the command to a class + optional explicit PR number ───────────
 # The accepted command namespaces are DERIVED from the declared plugin identity, never
-# hardcoded. This consumer reads the gate's RESOLVED command token, and the detector
-# emits that token in the CANONICAL namespace — so a hardcoded prefix stops matching the
-# moment the plugin is renamed. That is not hypothetical: a hardcoded `/devflow:` strip
-# missed every `/prflow:` token after the rename, CLASS fell through the vocabulary case
-# below to "", and the per-class cost floor was recorded with no class at all. Deriving
-# the set keeps a third namespace working too, which two hardcoded literals would not.
+# hardcoded: a hardcoded prefix stops matching the moment the plugin is renamed, CLASS
+# then falls through the vocabulary case below to "", and the per-class cost floor is
+# recorded with no class at all.
 CMD="${COMMAND#/}"                  # drop the leading slash (a bare class has none)
 while IFS= read -r _ns; do
   case "$_ns" in

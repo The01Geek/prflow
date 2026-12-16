@@ -13,9 +13,6 @@
 # comments, so this scans PR comments in a time window and counts distinct run
 # keys in each category, bucketed by the day the comment was created.
 #
-# Both marker families accept the superseded `devflow:` spelling per-record
-# (issue #1003), so pre-rename history is not silently dropped.
-#
 # Run DURATION is used NOWHERE as a signal (issue #1629 AC7): the measurement
 # reads only marker presence and comment timestamps. Duration carries no usable
 # compliance signal in either direction (a 6m30s run succeeded while a 7m07s run
@@ -96,7 +93,7 @@ PR_NUMBERS="$("$DEVFLOW_GH" pr list --state all \
 #   <category>\t<yyyy-mm-dd>\t<runkey>
 # category is `progress` (denominator) or `gap` (numerator). jq's scan with one
 # capture group yields the captured run key per match; comments with neither
-# marker emit nothing. Both marker spellings (pr/devflow) are accepted per-record.
+# marker emit nothing.
 ROWS="$(mktemp)"
 CMTS="$(mktemp)"
 trap 'rm -f "$ROWS" "$CMTS"' EXIT
@@ -130,8 +127,8 @@ for PR in $PR_NUMBERS; do
         split("\t") | { ts: .[0], body: .[1] }
         | select(.ts >= $since)
         | (.ts[0:10]) as $d
-        | ( [ .body | scan("<!-- (?:pr|dev)flow:review-progress run=([0-9]+)-[0-9]+") ] ) as $rp
-        | ( [ .body | scan("<!-- (?:pr|dev)flow:verdict-post-gap run=([0-9]+)") ] ) as $vg
+        | ( [ .body | scan("<!-- prflow:review-progress run=([0-9]+)-[0-9]+") ] ) as $rp
+        | ( [ .body | scan("<!-- prflow:verdict-post-gap run=([0-9]+)") ] ) as $vg
         | ( $rp[] | "progress\t\($d)\t\(.)" ), ( $vg[] | "gap\t\($d)\t\(.)" )
       ' < "$CMTS" >> "$ROWS" || {
       _JQ_RC=$?

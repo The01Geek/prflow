@@ -58,7 +58,7 @@ for p in sys.argv[2:]:
         try:
             os.stat(j)
         except OSError as e:
-            if e.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            if e.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and getattr(e, "winerror", 0) != 1921:
                 raise
             print("broken", p)
             continue
@@ -84,16 +84,6 @@ for p in sys.argv[2:]:
 ```
 
 Each line names a file `inside` (read it, unless another section here skips it; a line ending `-> <target>` names a path that resolves to that file in the repository, such as a symlink, and the file is read and reported once, under both paths), `memory` (user memory, such as a file in the session's Claude configuration directory or a `CLAUDE.local.md` by its name or its target's: list it as not followed, without reading it), `outside` (such as a symlink out of the repository: list it as not followed, without reading it), `absent` (list it as a stale path, unless a git listing named it: skip it, as a sparse checkout leaves such files off disk), `broken` (a symlink whose target is missing or loops: list it as a stale path) or `unreadable` (list it as not read). A refused or failing call means the reads it covers did not run, as does a listed path git printed in double quotes, which is not passed.
-
-## State directory
-
-The caller selects a root's state directory, reading no checkout file:
-
-```bash
-"${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/config-get.sh --state-dir '<root>'
-```
-
-The lookup succeeds only when it exits 0 and prints on stdout exactly one line equal to `<root>/.prflow` or `<root>/.devflow`; a superseded-directory note on stderr, a line beginning `prflow:`, does not fail it. `<state>` is that line's last segment, the state path relative to `<root>`.
 
 ## Agent-instruction-file check
 
@@ -126,7 +116,7 @@ Read whole, once each, the listed files and the `CLAUDE.md` locations and root a
 
 ## Skill extensions and config
 
-`<state>` is the state directory the caller selected under *State directory*; when the caller passes none, this check did not run. List its config and extensions, tracked or not:
+The state directory `<state>` is `.prflow`. List its config and extensions, tracked or not:
 
 ```bash
 git -c core.quotePath=false ls-files --full-name --cached --others -- ':(top,glob)<state>/config.json' ':(top,glob)<state>/skill-extensions/*.md' ':(top,glob)<state>/prompt-extensions/*.md'

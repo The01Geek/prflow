@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# stall-backstop-decide.sh — pure decision function for the cloud /devflow:implement
+# stall-backstop-decide.sh — pure decision function for the cloud /prflow:implement
 # stall backstop (issue #266).
 #
 # A headless single-shot claude-code-action run can end mid-lifecycle (e.g. right

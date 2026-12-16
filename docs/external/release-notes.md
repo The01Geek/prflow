@@ -11,10 +11,17 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## December 16, 2026
+
+- **PRFlow no longer accepts the old DevFlow spellings of names it has renamed, and no longer warns about them.** Before upgrading, move what you still keep under an old spelling: a `.devflow/` folder with no `.prflow/` beside it to `.prflow/` (`git mv .devflow .prflow`), `devflow*` config keys to `prflow*`, `devflow:<agent>` review overrides to `prflow:<agent>`, `devflow-autopilot` in `allowed_bots` to `prflow-implementer`, and a local `devflow` plugin install to `prflow@devflow-marketplace`. Comment with `/prflow:` instead of `/devflow:`, and update installed cloud workflows together with the plugin. Records on a `devflow-telemetry` branch and PRs labelled only `DevFlow` are no longer read. (#4267)
+- **On Windows, `/prflow:optimize` reports a symlink loop as a stale path, not as a file it could not read.** (#4285)
+
 ## December 15, 2026
 
 - **A failed `.devflow/` to `.prflow/` migration no longer leaves PRFlow reading built-in defaults instead of your settings.** `/prflow:init` and `install.sh` now stop their setup and relay the migration's report and recovery advice, and an `install.sh` dry run no longer writes through symbolic links into your checkout. (#4261)
 - **`/prflow:help` no longer makes a repository that still keeps its settings in `.devflow/` fall back to built-in defaults.** Help saved its reports under `.prflow/`, after which PRFlow ignored `.devflow/config.json`. Help and `/prflow:optimize` now read and save only in the folder the repository uses, help reads only files that belong to the checkout it diagnoses, and it saves its reports only inside the checkout it runs in. (#4257)
+- **A `CLAUDE.local.md` in the review's copy of a pull request no longer loads as instructions for the review agents.** Letter-case variants of instruction file names, such as `claude.md`, are now covered too. (#4271)
+- **On Windows, `install.sh --dry-run` can now preview a repository that holds a broken link, and changes that contain characters such as `→`.** Either one could stop the preview partway or make a finished one exit with an error. (#4277)
 
 ## December 14, 2026
 

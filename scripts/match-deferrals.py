@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-"""PRFlow deferred-findings matcher for /devflow:review's Phase 4.0.
+"""PRFlow deferred-findings matcher for /prflow:review's Phase 4.0.
 
 Reads the Scope-Acknowledged Findings block from a PR body (between the
 DEVFLOW_DEFERRED_FINDINGS_START/END markers), validates each deferral
@@ -109,12 +109,10 @@ if sys.version_info < (3, 11):  # fail fast, before any PEP 604 annotation is ev
     )
     sys.exit(1)
 
-# State-directory resolution (issue #1002): canonical .prflow/, with the LOUD
-# transitional fallback to a superseded .devflow/ when only that one is present.
-# lib/ sits beside scripts/ in both the source repo and a vendored
-# .prflow/vendor/prflow/ tree, so this import path holds on every tier. A copy
-# missing the sibling degrades to the canonical name with no fallback rather than
-# failing the read (the same posture the plugin_identity import takes).
+# State-directory resolution. lib/ sits beside scripts/ in both the source repo and
+# a vendored .prflow/vendor/prflow/ tree, so this import path holds on every tier. A
+# copy missing the sibling degrades to .prflow/ rather than failing the read (the
+# same posture the plugin_identity import takes).
 try:
     # `__file__` is absent when this module is read and exec'd rather than imported
     # (the #343 gate exercise does exactly that), so the path insert degrades with the
@@ -125,7 +123,7 @@ try:
     from ancestor_config import warn_ancestor_config as _warn_ancestor_config
     from state_dir import resolve_state_dir as _resolve_state_dir
 except Exception:  # pragma: no cover - partial-copy / exec'd-source arm
-    def _resolve_state_dir(repo_root, stream=None):
+    def _resolve_state_dir(repo_root):
         return str(Path(repo_root) / ".prflow")
 
     def _warn_ancestor_config(repo_root, reader, remedy="", stream=None):
@@ -359,7 +357,7 @@ def _default_config_path() -> str:
     # dubious-ownership), or be absent — not only "outside a git tree" — so don't
     # assert "not in a git repo"; report the root could not be resolved and surface
     # git's own stderr instead of discarding it.
-    if not (cwd / ".prflow").is_dir() and not (cwd / ".devflow").is_dir():
+    if not (cwd / ".prflow").is_dir():
         sys.stderr.write(
             f"match-deferrals.py: could not resolve a git repo root"
             f"{_git_root_error_suffix()} and no .prflow/ at {str(cwd)!r}; "

@@ -31,9 +31,6 @@ PRFlow works best in an established repository, where a change has to follow arc
   <Card title="Updates" icon="arrows-rotate" href="/docs/getting-started/updates">
     Move an existing installation to a newer release, locally and in the cloud.
   </Card>
-  <Card title="Migrate from DevFlow" icon="right-left" href="/docs/getting-started/migrate-from-devflow">
-    Move a repository that was set up before the PRFlow rename.
-  </Card>
 </CardGroup>
 
 ## Choose Where Runs Execute

@@ -72,8 +72,6 @@ Add one of these as a comment on the pull request's **Conversation** tab:
 
 An optional `#` before the number is accepted. If one comment contains several standalone commands, the first recognized command wins, and at most one cloud path starts from that comment.
 
-Use the `/prflow:` spelling in new comments. The older `/devflow:` spelling is still accepted and normalized to the current form, but do not use it in new documentation or automation.
-
 ## Understand Authorization
 
 A human requester must satisfy both checks:

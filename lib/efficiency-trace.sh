@@ -1422,7 +1422,7 @@ persist_one() {
     fi
   fi
   # NOTE (issue #441): the historical `source == "review"` skip is GONE. Both
-  # standalone /devflow:review (Phase 4.5) and /devflow:review-and-fix now persist
+  # standalone /prflow:review (Phase 4.5) and /prflow:review-and-fix now persist
   # through this SAME code path to the SAME telemetry branch — the record is keyed
   # by (slug, run-id) and its jq derivation branches on the workpad's own `source`
   # field, so a review run yields a review-mode record and a fix-loop run a
@@ -2417,40 +2417,6 @@ do_persist() {
     _PERSISTED_TIP="$_tb_ref"
   fi
 
-  # Pre-rename telemetry-branch migration backstop (issue #336): before this run's first
-  # append, migrate a consumer's superseded-branch records onto the current branch. Gated on
-  # push authorization + a remote source branch — drop the probe and an un-migrated repo re-probes each persist.
-  # --backstop: only init/install rewrite a branch's record paths in place (issue #337).
-  if _devflow_telemetry_should_push && git -C "$root" remote get-url origin >/dev/null 2>&1; then
-    local _mtb_src=""
-    _mtb_src="$(PRFLOW_RENAME_MAP="$HERE/rename-map.json" python3 -c '
-import json, os, sys
-sys.stdout.reconfigure(newline="\n")
-try:
-    with open(os.environ["PRFLOW_RENAME_MAP"], encoding="utf-8") as fh:
-        m = json.load(fh)
-    for e in m.get("identifiers", []):
-        if e.get("id") == "telemetry-branch":
-            v = e.get("superseded", "")
-            if isinstance(v, str):
-                sys.stdout.write(v)
-            break
-except Exception:
-    pass
-' 2>/dev/null || true)"
-    if [ -n "$_mtb_src" ]; then
-      local _mtb_lsr=0
-      GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote --exit-code origin "refs/heads/${_mtb_src}" >/dev/null 2>&1 || _mtb_lsr=$?
-      if [ "$_mtb_lsr" -eq 0 ]; then
-        "$HERE/../scripts/migrate-telemetry-branch.sh" "$root" --backstop || true
-      elif [ "$_mtb_lsr" -ne 2 ]; then
-        # rc 2 is a clean "absent" (the common no-op); any other non-zero is an unestablished
-        # probe (offline/auth) — breadcrumb it rather than skipping the backstop silently.
-        echo "::warning::efficiency-trace.sh --persist: could not probe origin for the superseded telemetry branch '${_mtb_src}' (git ls-remote rc=${_mtb_lsr}, offline or auth); skipped the pre-rename migration backstop this run" >&2
-      fi
-    fi
-  fi
-
   # ── Base-ref freshness before the synthesis floor selects commits (issue #532) ──
   # synthesize_iter_workpads selects fix commits with `git log ${base}..HEAD`, where
   # `base` prefers `origin/<base_branch>` (synth_base_ref). Remote-tracking refs are
@@ -2647,7 +2613,7 @@ except Exception:
     # workpad-holding one is that slug's only synthesis candidate, so a stale
     # earlier run-id can receive the record (right slug, wrong run-id; the sha
     # exclusion still prevents any double-count). And a workpad-less dir left by
-    # a standalone /devflow:review run is indistinguishable here from a dropped
+    # a standalone /prflow:review run is indistinguishable here from a dropped
     # fix loop's — its synthesized record defaults to source "review-and-fix"
     # (a synthesized workpad carries no `source` field, so the probe's else-arm
     # default fires, not the unreadable-file breadcrumb) even though the run

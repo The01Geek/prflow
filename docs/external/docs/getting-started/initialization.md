@@ -113,20 +113,11 @@ Nothing here is committed for you. Initialization creates no Git commit on any p
   The repository scaffold is written before the dependency preflight runs. A missing tool is reported, but it does not roll back `.prflow/` or any other change that already succeeded. Install the missing tool before you run implementation or review.
 </Warning>
 
-## Older Repositories Are Migrated First
-
-Initialization is also where a repository that predates the PRFlow rename is moved to the current layout. Before it scaffolds anything, the skill checks whether the repository still keeps its state in `.devflow/` and, if so, runs the migration.
-
-The migration moves the state directory, the vendored plugin path, the configuration keys and the workflow bodies that name them. If any precondition fails, the migration refuses, leaves the repository byte-for-byte unchanged and reports what blocked it. Whenever the migration does not finish cleanly, for this or any other reason, and whenever the installer that initialization runs stops at its layout check, initialization stops setting up: it relays the report, names the setup it skipped, and still runs the dependency check. Resolve the blocker and run `/prflow:init` again.
-
-Read [Migrate from DevFlow](/docs/getting-started/migrate-from-devflow) before you review that larger diff.
-
 ## Optional Guided Setup
 
 Initialization can offer to do more than scaffold files. Every offer below asks first, and declining changes nothing that already succeeded.
 
 - **Create internal documentation.** If the repository has no developer documentation, the skill explains what internal and external documentation are, why written documentation makes later runs cheaper, and offers to create the internal set for you. On your explicit consent it dispatches one agent that writes only under the internal documentation location and runs no version-control command. If you decline, it prints the command so you can run it yourself. It never runs the external bootstrap, and it commits nothing.
-- **Sweep remaining product-name references.** After a successful rename migration, the skill can offer to update remaining `DevFlow` product-name mentions in your own files. See the privacy note in [Migrate from DevFlow](/docs/getting-started/migrate-from-devflow) before accepting.
 
 ## Review and Commit the Result
 

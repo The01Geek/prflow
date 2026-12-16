@@ -24,10 +24,6 @@ that line, so a marker a finding quotes deeper in the report is prose, not a
 stamp. The explanatory headline prose stays exactly as it was and carries NO
 new coverage: only this marker is tool-read (issues #843/#876).
 
-NAMESPACE. `<!-- prflow:` per issue #1003, with NO superseded `devflow:` spelling
-accepted anywhere: this marker postdates the rename, so no persisted artifact can
-carry the old one.
-
 RESULT tokens (closed vocabulary — the six loop-level results, space-free so a
 `key=value` marker parses):
 

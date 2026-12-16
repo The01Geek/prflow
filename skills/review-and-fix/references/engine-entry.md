@@ -8,11 +8,10 @@ First: holding a delegation tool, follow the sections below with the Phase 3 ros
 
 ## Engine-directory resolution
 
-Take `<repo-root>` from the `Repository:` operand, then `Read` `<candidate>/SKILL.md` for candidates 1 and 2 in one message, and for candidate 3 only when neither is selected:
+Take `<repo-root>` from the `Repository:` operand, then `Read` `<candidate>/SKILL.md` for candidate 1, and for candidate 2 only when candidate 1 is not selected:
 
 1. `<repo-root>/.prflow/vendor/prflow/skills/review`
-2. `<repo-root>/.devflow/vendor/devflow/skills/review` (superseded, still accepted)
-3. `<loop-skill-dir>/../review` (the running plugin's own engine)
+2. `<loop-skill-dir>/../review` (the running plugin's own engine)
 
 Selection turns on resolution alone, in list order. A path the reader reports as non-existent is absent: advance. Any other answer that affirms the path exists — a permission denial on that path included — selects it over every later candidate. A refusal raised before the path was consulted, or an answer you cannot classify, selects nothing and advances. Report every candidate you advanced past and why.
 

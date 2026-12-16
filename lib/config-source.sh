@@ -14,10 +14,9 @@ set -euo pipefail
 _DEVFLOW_REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 # Config path. Override with DEVFLOW_CONFIG_FILE (used by the test suite to
 # point at a committed fixture instead of the live repo config).
-# State-directory resolution (issue #1002): canonical .prflow/, with the LOUD
-# transitional fallback to a superseded .devflow/ when only that one is present.
-# Guarded source so a partially-copied deployment degrades to the canonical name
-# with a breadcrumb rather than aborting the sourcing chain under `set -e`.
+# State-directory resolution. Guarded source so a partially-copied deployment
+# degrades to .prflow/ with a breadcrumb rather than aborting the sourcing chain
+# under `set -e`.
 # Self-directory anchor. `dirname` is NOT one of the tools lib/preflight.sh
 # guarantees, and under `set -e` its failing command substitution aborts the read
 # before a caller default is emitted — so this uses the dirname-free spelling of
@@ -31,7 +30,7 @@ if [ -f "${_DEVFLOW_CONF_DIR_EARLY}/resolve-state-dir.sh" ] \
    && type prflow_state_dir >/dev/null 2>&1; then
   :
 else
-  echo "config-source.sh: resolve-state-dir.sh not found beside this file — using the canonical .prflow/ with no transitional fallback" >&2
+  echo "config-source.sh: resolve-state-dir.sh not found beside this file — using .prflow/" >&2
   prflow_state_dir() { printf '%s' "${1:-}/.prflow"; }
 fi
 _DEVFLOW_CONFIG="${DEVFLOW_CONFIG_FILE:-$(prflow_state_dir "${_DEVFLOW_REPO_ROOT}")/config.json}"

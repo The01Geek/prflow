@@ -22,8 +22,8 @@ ends in `.`, `!` or `?`, or the next line is blank, starts after any indent with
 heading, a list item or another line taken outside a fence, or the file ends. An extended line is
 posted as one line, its pieces trimmed and joined with single spaces. When the derivation supplies
 a line, each prior-content line outside a fence that the outside-fence shape takes is dropped,
-that physical line only. A leading BOM is dropped from both files. The trigger tokens `/prflow:`,
-`/devflow:` and `@claude`, in any letter case, are broken with U+200B. A record over 65,536
+that physical line only. A leading BOM is dropped from both files. The trigger tokens `/prflow:`
+and `@claude`, in any letter case, are broken with U+200B. A record over 65,536
 written UTF-8 bytes, a conservative bound on GitHub's 65,536-character comment limit, is oversize.
 Run it once per written bucket: a re-run posts a second comment. An empty --derivation argument
 reads no artifact (state `unestablished`). <record-file> is rewritten before the post is
@@ -60,13 +60,8 @@ try:
     from ancestor_config import warn_ancestor_config as _warn_ancestor_config
     from state_dir import state_config_path as _state_config_path
 except Exception:  # A partial vendored copy without lib/: resolve as lib/state_dir.py does.
-    def _state_config_path(repo_root, filename='config.json', stream=None):
-        legacy_only = not os.path.isdir(os.path.join(repo_root, '.prflow')) and os.path.isdir(
-            os.path.join(repo_root, '.devflow'))
-        if legacy_only:
-            print(f'build-investigation-record.py: reading the superseded {repo_root}/.devflow/; run /prflow:init',
-                  file=sys.stderr)
-        return os.path.join(repo_root, '.devflow' if legacy_only else '.prflow', filename)
+    def _state_config_path(repo_root, filename='config.json'):
+        return os.path.join(repo_root, '.prflow', filename)
 
     def _warn_ancestor_config(repo_root, reader, remedy='', stream=None):
         return None
@@ -89,7 +84,7 @@ OVERSIZE, RECORD_UNREADABLE, WRITE_FAILED, GH_UNAVAILABLE, POST_FAILED, USAGE, I
     f'record=not-posted reason={reason}'
     for reason in ('oversize', 'record-unreadable', 'write-failed', 'gh-unavailable', 'post-failed', 'usage',
                    'internal-error'))
-_TRIGGER_RE = re.compile(r'(/(?=prflow:|devflow:)|@(?=claude))', re.IGNORECASE)
+_TRIGGER_RE = re.compile(r'(/(?=prflow:)|@(?=claude))', re.IGNORECASE)
 _SHAPE_RE = re.compile(r'[ \t]*(?:[-*+][ \t]+)?(?=' + re.escape(CONSIDERED) + ')')
 _SENTENCE_END_RE = re.compile('[.!?][)\\]}"\'’”*_]*$')
 _JOIN_STOP_RE = re.compile(r'[ \t]*(?:```|~~~|#{1,6}(?:[ \t]|$)|(?:[-*+]|[0-9]+[.)])[ \t])')
@@ -248,7 +243,7 @@ def _default_config_path():
     root = _repo_root()
     if root is not None:
         _warn_ancestor_config(root, 'build-investigation-record.py', 'pass --config <path>')
-    elif not any(os.path.isdir(os.path.join(os.getcwd(), d)) for d in ('.prflow', '.devflow')):  # As config-get.sh.
+    elif not os.path.isdir(os.path.join(os.getcwd(), '.prflow')):  # As config-get.sh.
         _warn(f'could not resolve a git repo root and no .prflow/ at {os.getcwd()}; using cwd fallback')
     return _state_config_path(root or os.getcwd())
 

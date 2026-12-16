@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 """PRFlow deferrals-manifest discovery for /implement Phase 4.0.5.
 
-Phase 4.0.5 of `/devflow:implement` files follow-up GitHub issues for review
+Phase 4.0.5 of `/prflow:implement` files follow-up GitHub issues for review
 findings deferred during the Phase 3.3 fix loop. Its first step discovers the
-run-scoped deferrals manifests written by /devflow:review-and-fix at
+run-scoped deferrals manifests written by /prflow:review-and-fix at
 `.prflow/tmp/review/<slug>/<run-id>/deferrals.json` (one per run). The old
 inline `find $SEARCH_DIRS … | sort` capture collapsed a *failed* search and a
 *clean no-match* search onto the same empty output — a degraded search then read

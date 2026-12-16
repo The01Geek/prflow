@@ -83,7 +83,7 @@ def _breadcrumb_no_root(git_err: str) -> None:
     # yields a silent "migrated 0 records" success. Breadcrumb only when NEITHER a git root NOR a
     # .prflow/ can be located, surfacing git's own stderr as the real cause.
     cwd = Path.cwd()
-    if (cwd / ".prflow").is_dir() or (cwd / ".devflow").is_dir():
+    if (cwd / ".prflow").is_dir():
         return
     suffix = f" (git: {git_err})" if git_err else ""
     sys.stderr.write(

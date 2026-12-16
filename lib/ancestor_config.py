@@ -17,9 +17,8 @@ the NEAREST git root. In a nested/submodule checkout, or a monorepo whose
 config looks honored while it is not. This detection makes that one shape LOUD; it
 changes no resolution, so every reader returns exactly what it returned before.
 
-Detection fires only on the ambiguous shape: the resolved root carries NEITHER
-``.prflow/`` NOR the transitional ``.devflow/``, AND a directory strictly above it
-carries a ``.prflow/``.
+Detection fires only on the ambiguous shape: the resolved root carries no
+``.prflow/``, AND a directory strictly above it carries a ``.prflow/``.
 """
 from __future__ import annotations
 
@@ -69,9 +68,7 @@ def warn_ancestor_config(repo_root, reader: str, remedy: str = "", stream=None) 
     root = str(repo_root or "")
     if not root:
         return
-    if os.path.isdir(os.path.join(root, ".prflow")) or os.path.isdir(
-        os.path.join(root, ".devflow")
-    ):
+    if os.path.isdir(os.path.join(root, ".prflow")):
         return
     ancestor = ancestor_config_dir(root)
     if not ancestor:

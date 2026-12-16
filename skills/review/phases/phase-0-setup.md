@@ -41,7 +41,7 @@ Never Read `diff.patch` or a batch slice whole: dispatched agents read them, and
 
 ### 0.2.8 Source view
 
-`views.head` and `views.base` are the run's commit-bound source views: `{VIEW_HEAD}`/`{VIEW_HEAD_REV}` are `views.head.dir`/`.revision`, `{VIEW_BASE}`/`{VIEW_BASE_REV}` likewise. Checklist generation and verification read repository files from `{VIEW_HEAD}/<stored_path>` (a base-state claim from `{VIEW_BASE}/`) rather than the checkout. `<view>/inventory.json` maps each path to its `stored_path`: a harness-instruction file (`CLAUDE.md`, `AGENTS.md`, anything under `.claude/`) is stored with a `.src` suffix so it never loads as instructions, and symlink, submodule, `path-too-long` and `deleted` entries are recorded without a stored file.
+`views.head` and `views.base` are the run's commit-bound source views: `{VIEW_HEAD}`/`{VIEW_HEAD_REV}` are `views.head.dir`/`.revision`, `{VIEW_BASE}`/`{VIEW_BASE_REV}` likewise. Checklist generation and verification read repository files from `{VIEW_HEAD}/<stored_path>` (a base-state claim from `{VIEW_BASE}/`) rather than the checkout. `<view>/inventory.json` maps each path to its `stored_path`, which can differ from the path; symlink, submodule, `path-too-long` and `deleted` entries are recorded without a stored file.
 
 ### 0.3 Changed files
 

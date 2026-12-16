@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# Resolve whether a LIGHT /devflow:* command (review, review-and-fix,
+# Resolve whether a LIGHT /prflow:* command (review, review-and-fix,
 # pr-description) should run, which one, and on which issue/PR number.
 #
 # devflow.yml's command path runs claude-code-action in AGENT mode with an
-# explicit synthesised `/prflow:<cmd> <n>` prompt (the detector emits the
-# canonical /prflow: form regardless of which namespace the user typed). Agent mode needs no
+# explicit synthesised `/prflow:<cmd> <n>` prompt. Agent mode needs no
 # `@claude` phrase, so this never collides with Anthropic's stock claude.yml
 # (TAG mode, keyed on `@claude`). Agent mode runs for ANY actor, so this script
 # is the cost/authorization gate — same contract as resolve-implement-trigger.sh.
 #
-# /devflow:implement is intentionally NOT handled here — it's the heavy path
+# /prflow:implement is intentionally NOT handled here — it's the heavy path
 # (devflow-implement.yml). The workflow `if:` already excludes it; we re-exclude
 # defensively below.
 #
@@ -34,7 +33,7 @@ context_number="${CONTEXT_NUMBER:-}"
 # workpad) can never re-enter the gate — regardless of who authored them or what
 # phrase they quote. The anchoring below is the authoritative gate for quoted
 # prose; this guard cheaply catches PRFlow's own progress comment (whose
-# narrative naturally quotes `/devflow:review`).
+# narrative naturally quotes `/prflow:review`).
 #
 # The effective markers default to their built-in values (the run-keyed
 # review-progress marker PREFIX `<!-- prflow:review-progress`, matching
@@ -46,24 +45,11 @@ context_number="${CONTEXT_NUMBER:-}"
 # marker quoted/embedded anywhere in the body is still caught.
 review_progress_marker="${SELF_REVIEW_PROGRESS_MARKER:-<!-- prflow:review-progress}"
 workpad_marker="${SELF_WORKPAD_MARKER:-<!-- prflow:workpad -->}"
-# PRFlow writes the current spelling; every artifact created before the rename carries the superseded one and no body is rewritten, so readers accept BOTH (issue #1003). A self-trigger guard that stops recognising a pre-rename marker fails
-# OPEN — it silently no-ops and the Devflow-authored comment re-triggers a
-# duplicate run — so each effective marker contributes its other-namespace twin
-# too. The twin is DERIVED from the effective value, so a consumer-customised
-# marker outside the namespace contributes only itself.
-_ns_twin() {
-  case "$1" in
-    '<!-- prflow:'*) printf '%s\n' "<!-- devflow:${1#<!-- prflow:}" ;;
-    '<!-- devflow:'*) printf '%s\n' "<!-- prflow:${1#<!-- devflow:}" ;;
-    *) printf '%s\n' "$1" ;;
-  esac
-}
-for marker in "$review_progress_marker" "$(_ns_twin "$review_progress_marker")" \
-              "$workpad_marker" "$(_ns_twin "$workpad_marker")"; do
+for marker in "$review_progress_marker" "$workpad_marker"; do
   [ -n "$marker" ] || continue
   case "$text" in
     *"$marker"*)
-      echo "::warning::light /devflow:* trigger came from a Devflow-authored comment (self-comment marker '$marker' present); skipping (self-trigger guard)." >&2
+      echo "::warning::light /prflow:* trigger came from a PRFlow-authored comment (self-comment marker '$marker' present); skipping (self-trigger guard)." >&2
       emit should_run false
       emit command ""
       exit 0
@@ -133,7 +119,7 @@ if [ "$det_saw_command" != true ]; then
 fi
 
 if [ -z "$cmd" ]; then
-  echo "::warning::No STANDALONE light /devflow:* command in trigger text (a command merely quoted in prose, blockquoted, indented, or fenced does not trigger); nothing to dispatch." >&2
+  echo "::warning::No STANDALONE light /prflow:* command in trigger text (a command merely quoted in prose, blockquoted, indented, or fenced does not trigger); nothing to dispatch." >&2
   emit should_run false
   emit command ""
   exit 0
@@ -141,7 +127,7 @@ fi
 
 # --- Light-command ALLOWLIST (fail-closed; heavy path is not a light command) -
 # The shared detector is command-agnostic: since issue #1032 it also recognizes
-# the heavy /devflow:implement token (so resolve-implement-trigger.sh can share
+# the heavy /prflow:implement token (so resolve-implement-trigger.sh can share
 # the one matcher), and it may learn further heavy tokens later. This LIGHT
 # resolver dispatches ONLY the three light commands; anything else the detector
 # recognizes — /prflow:implement today, any future heavy token tomorrow — is
@@ -155,7 +141,7 @@ fi
 case "$cmd" in
   /prflow:review|/prflow:review-and-fix|/prflow:pr-description) : ;;
   *)
-    echo "::notice::'${cmd}' is not a light /devflow:* command (the heavy /devflow:implement path is devflow-implement.yml); nothing to dispatch here." >&2
+    echo "::notice::'${cmd}' is not a light /prflow:* command (the heavy /prflow:implement path is devflow-implement.yml); nothing to dispatch here." >&2
     emit should_run false
     emit command ""
     exit 0

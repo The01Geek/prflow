@@ -47,10 +47,7 @@
 #                         (2) the legacy combined commit status (total_count
 #                             gates it — an empty status set reports state
 #                             "pending" and must not be read as pending CI);
-#                         (3) non-Actions (external app) check runs, with the
-#                             review check-run name excluded (`PRFlow Review`,
-#                             plus the superseded `Devflow Review`)
-#                             defensively (its own check never blocks itself).
+#                         (3) non-Actions (external app) check runs.
 #                       Zero signals across all three -> satisfied: a repo
 #                       with no other CI is reviewed immediately, never wedged.
 #                       success/skipped/neutral conclusions are green; any
@@ -312,9 +309,8 @@ if [ "$REQUIRE_CI_GREEN" != "false" ]; then
   # (3) External (non-Actions app) check runs. Actions job check-runs are
   #     already covered at workflow granularity by (1) — and excluding the
   #     github-actions app here is what keeps this workflow's OWN job
-  #     check-runs (precheck, create_check, the API-posted `PRFlow Review`
-  #     run) from gating themselves. The review check-run name (`PRFlow Review`,
-  #     plus the superseded `Devflow Review`) is excluded even off-app, defensively.
+  #     check-runs (precheck, create_check, the API-posted `Devflow Review`
+  #     run) from gating themselves.
   _checks_err=$(mktemp 2>/dev/null) || _checks_err=/dev/null
   if ! CHECKS_JSON=$("$DEVFLOW_GH" api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs" 2>"$_checks_err"); then
     echo "derive-review-preconditions: check-runs query failed for $HEAD_SHA ($(gh_err_detail "$_checks_err")) — other-CI state unverifiable; failing closed (unverifiable)." >&2
@@ -323,7 +319,7 @@ if [ "$REQUIRE_CI_GREEN" != "false" ]; then
   fi
   [ "$_checks_err" = /dev/null ] || rm -f "$_checks_err"
   if ! EXT_LINES=$(printf '%s' "$CHECKS_JSON" | "$DEVFLOW_JQ" -rs \
-        'map(.check_runs // []) | add // [] | map(select(((.app.slug // "") != "github-actions") and ((.name // "") != "PRFlow Review") and ((.name // "") != "Devflow Review"))) | .[] | ((.status // "") + "|" + (.conclusion // ""))' 2>/dev/null); then
+        'map(.check_runs // []) | add // [] | map(select((.app.slug // "") != "github-actions")) | .[] | ((.status // "") + "|" + (.conclusion // ""))' 2>/dev/null); then
     echo "derive-review-preconditions: check-runs payload could not be parsed (jq failed or a non-object page) — failing closed (unverifiable)." >&2
     emit false unverifiable
   fi

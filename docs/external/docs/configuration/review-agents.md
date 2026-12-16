@@ -16,7 +16,7 @@ Tune individual review passes only when your results show a clear reason to do s
 - `prflow:pr-test-analyzer`.
 - `prflow:requesting-code-review`.
 
-The transitional `devflow:` spelling of each key remains accepted for existing configuration. Use `prflow:` for new entries. The checklist deduper no longer runs: an existing `prflow:checklist-deduper` entry is accepted and ignored.
+Besides `default`, only `prflow:` keys apply. The checklist deduper no longer runs: an existing `prflow:checklist-deduper` entry is accepted and ignored.
 
 | **Nested setting** | **Type and accepted values** | **Fallback or scaffold** | **Tier and security note** | **Example** |
 | --- | --- | --- | --- | --- |

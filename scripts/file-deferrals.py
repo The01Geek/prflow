@@ -4,12 +4,12 @@
 """PRFlow follow-up filer for review-and-fix deferrals.
 
 The /implement skill's Phase 4.0.5 merges the run-scoped deferrals manifests
-produced by /devflow:review-and-fix (at `.prflow/tmp/review/<slug>/<run-id>/deferrals.json`,
+produced by /prflow:review-and-fix (at `.prflow/tmp/review/<slug>/<run-id>/deferrals.json`,
 one per run) into a single slug-level aggregate, passes that aggregate as
 `--manifest`, files one follow-up GitHub issue per shared deferral reason
 (the finding's category + trimmed explanation + kind; an entry that cannot
 supply a full reason falls back to per-file grouping), and rewrites
-the aggregate with the assigned issue numbers + deterministic deferral IDs. The /devflow:review
+the aggregate with the assigned issue numbers + deterministic deferral IDs. The /prflow:review
 report then lists these entries, matched against the PR-body block, in its Deferrals section.
 
 One class of entry survives the rewrite carrying NO `follow_up`, because no
@@ -258,7 +258,7 @@ def _render_issue_body(group_findings, source_issue: int, pr_number: int) -> str
         "but deferred under the Scope-Acknowledged Findings contract. They are "
         "tracked here for follow-up resolution. Closing this issue invalidates "
         "the related deferral and forces re-verification on the next "
-        "/devflow:review run."),
+        "/prflow:review run."),
         "",
         "## Findings",
         "",
@@ -549,7 +549,7 @@ def main(argv=None):
     # issue #621: partition foreclosures out of the fileable groups. A
     # foreclosure files no issue but still survives into the rewritten manifest
     # unchanged (with an `id` assigned for the dfr- match), so /pr-description
-    # can carry it and /devflow:review can match it.
+    # can carry it and /prflow:review can match it.
     # issue #602: group by the shared deferral reason (category + trimmed
     # explanation + kind), not by source file, so findings deferred for one
     # reason across several files file ONE follow-up issue. An entry that cannot

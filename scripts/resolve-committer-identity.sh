@@ -8,8 +8,8 @@
 # same trusted-config leaf-check, same always-exit-0 fail-open contract, same
 # $GITHUB_ENV-append consumption at the workflow call site.
 #
-# Background. In a cloud-tier writer run (/devflow:implement's `claude` job,
-# /devflow:review-and-fix's `command` job) the git commits the agent produces
+# Background. In a cloud-tier writer run (/prflow:implement's `claude` job,
+# /prflow:review-and-fix's `command` job) the git commits the agent produces
 # are authored by whatever git resolves from an unconfigured .git/config on the
 # runner — NOT the human who triggered the run. Consumers whose reviewers/auditors
 # read `git blame` to see which human owns a change lose that provenance on every
@@ -30,13 +30,13 @@
 #                       (the `config` job's default-branch checkout) — never the
 #                       PR head, which is what makes the flag POST-MERGE-ONLY.
 #
-# Config key (under `devflow`, default false):
+# Config key (under `prflow`, default false):
 #   prflow.attribute_commits_to_triggerer → resolve + emit the four GIT_* vars
 #
 # ENABLED semantics are kept in LOCKSTEP with emit-git-env.sh: the key is enabled
 # only when its JSON leaf is the boolean `true` or the string "true". Every other
 # shape — absent, JSON null, an explicit false, a number, a single-element array
-# [true], an object, a non-object `devflow` container, an unreadable/malformed
+# [true], an object, a non-object `prflow` container, an unreadable/malformed
 # config — resolves to DISABLED (emit nothing). The leaf's TYPE is what decides,
 # read with python3 (the same stdlib json module config-get.sh uses), because the
 # shared resolver's String()/Array.join() coercion makes [true] indistinguishable

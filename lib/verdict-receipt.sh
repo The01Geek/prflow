@@ -21,12 +21,9 @@
 # NOT-REACHED for every run, i.e. it would report the exact failure it exists to
 # detect, on runs that were fine. One function, both callers.
 #
-# WHY .prflow/tmp AND NOT the transitional state-directory resolver. The receipt is
-# ephemeral run scratch written and read inside ONE job, never state carried across
-# runs, so there is no installed consumer copy to migrate and nothing to fall back to:
-# whichever directory this composes, both ends compose the same one. The `.prflow/tmp`
-# tree is also the one the cloud review profile already grants writes against, and it
-# is gitignored, so nothing here can dirty a tree.
+# WHY .prflow/tmp. The receipt is ephemeral run scratch written and read inside ONE
+# job. The `.prflow/tmp` tree is the one the cloud review profile already grants writes
+# against, and the scaffolded `.prflow/.gitignore` ignores it.
 #
 # Defines only; deliberately no set -e/-u — safe to source into a caller with its own
 # shell options.

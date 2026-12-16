@@ -57,11 +57,11 @@ Use this glossary to read PRFlow's own output without knowing how the product is
 
 **Skill extension**: A markdown file under `.prflow/skill-extensions/` that adds your repository's own policy to one skill's instructions. See [Skill Extensions](/docs/configuration/skill-extensions).
 
-**Provenance label**: The label `PRFlow`, applied to every issue and pull request PRFlow creates so later runs can recognize their own work. The older `DevFlow` spelling is still recognized.
+**Provenance label**: The label `PRFlow`, which lets later runs recognize a pull request PRFlow created.
 
 **Ready for review**: A pull request state that tells reviewers the authoring workflow is complete. It does not mean the pull request has been approved or merged.
 
-**Reflection**: A short durable note a run writes on the workpad about friction it hit, a stop it made or a problem with the issue itself. The workpad heading is `PRFlow Reflections`; the section reader also still accepts the older `Devflow Reflection` spelling, so records written before the rename stay readable.
+**Reflection**: A short durable note a run writes on the workpad about friction it hit, a stop it made or a problem with the issue itself. The workpad heading is `PRFlow Reflections`.
 
 **REJECT**: The blocking verdict. A failed checklist item or a finding reached the severity that blocks a merge, or a rule that ignores severity fired: the change's own diff added a line that is untrue (other than inert prose, which is capped instead), the change misses a decided acceptance criterion, or the checklist's acceptance items do not match the decided criteria one for one (a missing or surplus item, or criteria that could not be itemized).
 

@@ -203,23 +203,21 @@ fi
 
 # ── 5b. Provenance label ──────────────────────────────────────────────────────
 # pr_devflow_provenance (the bundle field name is frozen; the label it reads is
-# not): true iff the `PRFlow` provenance label — or its superseded `DevFlow`
-# spelling, which stays accepted so no pre-rename history is dropped (issue
-# #1003) — is among the PR's labels OR, when an issue resolved, among the linked
-# issue's labels. Both lists are already fetched (the PR's in LABELS_JSON, the
+# not): true iff the `PRFlow` provenance label is among the PR's labels OR, when
+# an issue resolved, among the linked issue's labels. Both lists are already fetched (the PR's in LABELS_JSON, the
 # issue's in ISSUE_JSON.labels, already normalized to name strings), so no new
 # API call. The PR leg uses the same object-or-string normalization
 # classify-pr-kind.jq uses (COUPLED INVARIANT: the provenance-label match —
-# object/string normalization + `any(. == "PRFlow" or . == "DevFlow")` — is
-# mirrored in lib/scan.sh and lib/classify-pr-kind.jq; both spellings are
-# hardcoded provenance constants, never a config key). A wrong-type or absent
+# object/string normalization + `any(. == "PRFlow")` — is mirrored in lib/scan.sh
+# and lib/classify-pr-kind.jq; the label is a hardcoded provenance constant, never
+# a config key). A wrong-type or absent
 # label list yields false (fail-closed). The issue-label leg keeps provenance
 # alive in a deployment whose PR-label applies fail (scripts/apply-labels.sh is
 # best-effort). Any jq error → false.
 # argjson-ok: pr_labels issue -- per-PR bounded operands (one PR's label list and one linked issue's JSON), never corpus-sized (issue #895)
 PR_DEVFLOW_PROVENANCE="$("$DEVFLOW_JQ" -n --argjson pr_labels "$LABELS_JSON" --argjson issue "$ISSUE_JSON" '
     def norm: (if type == "array" then map(if type == "object" then (.name // "") else . end) else [] end);
-    (($pr_labels | norm) + (($issue.labels // []) | norm)) | any(. == "PRFlow" or . == "DevFlow")
+    (($pr_labels | norm) + (($issue.labels // []) | norm)) | any(. == "PRFlow")
 ' 2>/dev/null)" || PR_DEVFLOW_PROVENANCE=""
 # Fail closed to `false` on anything that is not a bare boolean — a jq abort (the
 # `||` above leaves ""), a wrong-type/garbage emission, or an unresolvable label
@@ -457,7 +455,7 @@ fi
 # The workpad lives on the ISSUE thread (ISSUE_COMMENTS_RAW), not the PR
 # conversation thread — reading it from the PR thread (the old bug) left it
 # ~always empty, so the workpad signal in cheap-gate.jq was inert.
-WORKPAD_BODY="$(echo "$ISSUE_COMMENTS_RAW" | "$DEVFLOW_JQ" -r '[.[] | select(((.body | strings) // "") | test("<!-- (pr|dev)flow:workpad -->"; "i"))] | first | .body // ""')"
+WORKPAD_BODY="$(echo "$ISSUE_COMMENTS_RAW" | "$DEVFLOW_JQ" -r '[.[] | select(((.body | strings) // "") | test("<!-- prflow:workpad -->"; "i"))] | first | .body // ""')"
 WORKPAD_FINAL_STATUS=""
 REFLECTIONS="[]"
 # reflections_friction_count: the number of reflection bullets that force LLM
@@ -508,8 +506,7 @@ else
         WORKPAD_FINAL_STATUS="Unparsed"
     fi
     # reflections[]: the bullet lines inside the workpad's `## PRFlow Reflections`
-    # section (or the superseded `## Devflow Reflection` heading, whose legacy
-    # <details>/<summary> scaffold lines are skipped). Parsed in python3 (a
+    # section (legacy <details>/<summary> scaffold lines are skipped). Parsed in python3 (a
     # hard dependency) over the env-passed body — no shell quoting traverses the
     # markdown, and metacharacters (backticks, $) in a bullet survive intact.
     #
@@ -540,10 +537,7 @@ NOTE_GLYPH = 'ℹ️'
 out, friction, in_section, cur_heading = [], 0, False, None
 for raw in body.split('\n'):
     line = raw.rstrip('\r')
-    # Accept both the current `PRFlow Reflections` heading and the superseded
-    # `Devflow Reflection` spelling a workpad created before the rename still
-    # carries (renamed-with-old-spelling-read-through — docs/internal/naming.md).
-    if re.match(r'^##\s+(?:PRFlow Reflections|Devflow Reflection)\s*$', line):
+    if re.match(r'^##\s+PRFlow Reflections\s*$', line):
         in_section = True
         continue
     if not in_section:
@@ -675,8 +669,8 @@ fi
 
 # base_update_checkpoint4_present (issue #1050): whether the Phase 4.3 pre-ready
 # base-update checkpoint recorded its evidence row. That row carries the hidden
-# keyed-checkpoint marker `<!-- prflow:checkpoint base-update-checkpoint-4 -->`
-# (or its superseded `devflow:` spelling on a pre-rename workpad). Deriving it here
+# keyed-checkpoint marker `<!-- prflow:checkpoint base-update-checkpoint-4 -->`.
+# Deriving it here
 # turns the checkpoint-4 evidence obligation from prose-only into a machine-consumed
 # downstream field a consumer reads — never a substring search over the free-text
 # note. The key is deliberately OUTSIDE the `gha:` prefix the review/review-and-fix
@@ -687,7 +681,7 @@ fi
 # false: an absent/empty workpad body has no marker.
 BASE_UPDATE_CHECKPOINT4_PRESENT=false
 case "$WORKPAD_BODY" in
-    *'<!-- prflow:checkpoint base-update-checkpoint-4 -->'*|*'<!-- devflow:checkpoint base-update-checkpoint-4 -->'*)
+    *'<!-- prflow:checkpoint base-update-checkpoint-4 -->'*)
         BASE_UPDATE_CHECKPOINT4_PRESENT=true ;;
 esac
 

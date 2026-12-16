@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# Read a value from .prflow/config.json — PRFlow's single config resolver — or, with
-# --state-dir, print the state directory it would read.
+# Read a value from .prflow/config.json — PRFlow's single config resolver.
 #
 # Usage: config-get.sh [--scalar] KEY [DEFAULT] [CONFIG_FILE]
 #        config-get.sh --presence KEY [CONFIG_FILE]
-#        config-get.sh --state-dir ROOT
-#   --state-dir  prints the state directory lib/resolve-state-dir.sh selects for ROOT,
-#                existing or not, and reads no config file.
 #   KEY          dot-path like .docs.internal or .prflow.workpad_marker
 #                (leading dot optional). Arbitrary nesting depth supported —
 #                the path is split on dots and walked through nested objects.
@@ -50,23 +46,20 @@
 # lib/config-source.sh delegates here.
 #
 # Exit codes:
-#   0  value (or default), or the --state-dir path, printed to stdout
+#   0  value (or default) printed to stdout
 #   1  key not found and no default given. NOT reached for one of the five
 #      telemetry gates enrolled in the issue-#2035 master switch: when
 #      telemetry.enabled is the JSON boolean false, such a key's miss path
 #      prints `false` and exits 0 whether or not a default was given.
-#   2  bad arguments, missing `python3`, JSON parse error, or (--state-dir) an
-#      unsourceable resolver
+#   2  bad arguments, missing `python3`, or JSON parse error
 
 set -euo pipefail
 
-# State-directory resolution (issue #1002): the canonical directory is .prflow/,
-# with a LOUD transitional fallback to a superseded .devflow/ when only that one
-# is present. Sourced rather than reimplemented so this resolver and every other
-# shell reader answer identically; a partially-copied deployment without the
-# sibling falls back to the canonical name with a breadcrumb rather than aborting
-# under `set -e` (the same guarded-source discipline lib/resolve-jq.sh uses);
-# --state-dir instead exits 2.
+# State-directory resolution. Sourced rather than reimplemented so this resolver
+# and every other shell reader answer identically; a partially-copied deployment
+# without the sibling falls back to .prflow/ with a breadcrumb rather than
+# aborting under `set -e` (the same guarded-source discipline lib/resolve-jq.sh
+# uses).
 # Self-directory anchor. `dirname` is NOT one of the tools lib/preflight.sh
 # guarantees, and under `set -e` its failing command substitution aborts the read
 # before a caller default is emitted — so this uses the dirname-free spelling of
@@ -74,32 +67,14 @@ set -euo pipefail
 # prove (a variable assigned by a `case` cannot be resolved by that scanner, so an
 # edge built from one reads as a repo-root escape). `cd`/`pwd` are bash builtins.
 _CONFIG_GET_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
-_STATE_RESOLVER=1
 # shellcheck source=../lib/resolve-state-dir.sh
 if [ -f "$_CONFIG_GET_DIR/../lib/resolve-state-dir.sh" ] \
    && . "$_CONFIG_GET_DIR/../lib/resolve-state-dir.sh" \
    && type prflow_state_dir >/dev/null 2>&1; then
     :
 else
-    _STATE_RESOLVER=0
-    [ "${1:-}" = "--state-dir" ] || echo "config-get.sh: resolve-state-dir.sh not found or not sourceable from ../lib — using the canonical .prflow/ with no transitional fallback" >&2
+    echo "config-get.sh: resolve-state-dir.sh not found or not sourceable from ../lib — using .prflow/" >&2
     prflow_state_dir() { printf '%s' "${1:-}/.prflow"; }
-fi
-
-# --state-dir ROOT: print the state directory the resolver selects for ROOT and read no config.
-# It must stay above the ancestor-config check and every config read; a stub answer exits 2.
-if [ "${1:-}" = "--state-dir" ]; then
-    if [ "$_STATE_RESOLVER" -ne 1 ]; then
-        echo "config-get.sh: --state-dir: resolve-state-dir.sh not found or not sourceable from ../lib" >&2
-        exit 2
-    fi
-    if [ "$#" -ne 2 ] || [ -z "$2" ]; then
-        echo "config-get.sh: usage: config-get.sh --state-dir ROOT (needs one non-empty ROOT)" >&2
-        exit 2
-    fi
-    prflow_state_dir "$2"
-    printf '\n'
-    exit 0
 fi
 
 # Nested-repository detection (issue #12): a resolved root with no .prflow/ under an
@@ -168,11 +143,7 @@ else
         # resolved and surface git's own stderr (the one string naming the real
         # cause) instead of discarding it. Re-run on this rare breadcrumb path only;
         # `|| true` keeps it set -e-safe.
-        # Probe BOTH names: a consumer who has not run /prflow:init yet has only
-        # the superseded directory, and reporting "no .prflow/" at them would name
-        # a path they were never told to create. The state-dir resolver decides
-        # which one is actually used (and breadcrumbs the superseded one itself).
-        if [ ! -d "${_devflow_root}/.prflow" ] && [ ! -d "${_devflow_root}/.devflow" ]; then
+        if [ ! -d "${_devflow_root}/.prflow" ]; then
             _git_err="$(git rev-parse --show-toplevel 2>&1 >/dev/null)" || true
             echo "config-get.sh: could not resolve a git repo root${_git_err:+ (git: ${_git_err})} and no .prflow/ at '${_devflow_root}'; using cwd fallback and defaults" >&2
         fi
@@ -222,7 +193,7 @@ print("absent" if cur is None else "present")
     exit 0
 fi
 
-# Superseded-key probe (issues #988, #1002). Fires ONLY on the miss path, so the
+# Superseded-key probe (issues #988, #216). Fires ONLY on the miss path, so the
 # hot path forks nothing extra. It answers a question the main read structurally
 # cannot: that read collapses {absent, null, present-and-empty} onto one empty
 # stdout, and a breadcrumb sited there would fire on a key a consumer has
@@ -230,9 +201,9 @@ fi
 # emitting only for a genuinely ABSENT new key whose superseded counterpart is
 # PRESENT.
 #
-# It maps the FIRST dot-path segment only, so `.prflow_implement.stall_backstop`
-# probes `.devflow_implement.stall_backstop` and no deeper segment is rewritten.  # superseded-key-ok: documents the superseded leaf this migration probe reads (issue #1096)
-# The map comes from lib/rename-map.json — the single source — never from a
+# It maps the FIRST dot-path segment only, so `.spec.investigation_record_enabled`
+# probes `.create_issue.investigation_record_enabled` and no deeper segment is
+# rewritten. The map comes from lib/rename-map.json — the single source — never from a
 # literal copy here. Best-effort throughout: an unreadable map or config makes
 # the probe a silent no-op, because a diagnostic must never be able to break the
 # read it is diagnosing.
@@ -254,11 +225,8 @@ def load(path):
 try:
     data = load(os.environ["PRFLOW_CONFIG"])
     _map = load(os.environ["PRFLOW_MAP"])
-    # Read the brand config_keys block AND the skill_config_keys block (issue #216):
-    # both are old->new superseded-key rename tables the probe detects an un-migrated
-    # config from. skill_config_keys carries create_issue -> spec.
-    renames = dict(_map["config_keys"])
-    renames.update(_map.get("skill_config_keys", {}))
+    # skill_config_keys is the old->new rename table (create_issue -> spec, issue #216).
+    renames = dict(_map["skill_config_keys"])
 except Exception:
     sys.exit(0)
 if not isinstance(data, dict) or not isinstance(renames, dict):

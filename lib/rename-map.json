@@ -1,33 +1,9 @@
 {
   "map_version": 1,
-  "_comment": "SINGLE SOURCE OF TRUTH for the consumer-facing devflow -> prflow rename (issue #1002 Tier 1, whose scope supersedes issue #988's config-key-only scope, plus issue #1003 Tier 2's top-level identifiers block). Every site that has to know a superseded name resolves it from here rather than carrying its own literal copy: scripts/scaffold-config.sh's config-key migration, scripts/config-get.sh's superseded-key probe, scripts/migrate-consumer-tier1.sh's four-member atomic unit, and the shared .github/actions/read-project-config/project.sh guards (reconciled against this table by the tier1-rename-migration suite module rather than read at runtime, because the checkout may not carry the map). There is no shared loader helper: every reader parses this file itself. Two files deliberately do NOT read it and mirror it instead: lib/resolve-state-dir.sh and lib/state_dir.py carry the `paths.state_dir` literals, because a .sh cannot be sourced by the Python readers and a .py cannot be sourced into a shell; the tier1-rename-migration suite module asserts all three agree. The frozen block is enumerated so a later sweep cannot 'helpfully' widen the map -- adding a member there is a behaviour change with its own issue, never a tidy-up.",
-
-  "config_keys": {
-    "devflow": "prflow",
-    "devflow_implement": "prflow_implement",
-    "devflow_retrospective": "prflow_retrospective",
-    "devflow_review": "prflow_review",
-    "devflow_review_and_fix": "prflow_review_and_fix",
-    "devflow_runner": "prflow_runner",
-    "devflow_version": "prflow_version"
-  },
-
-  "workflows_config_keys": {
-    "devflow": "prflow",
-    "devflow-review": "prflow-review"
-  },
+  "_comment": "PRFlow's renamed names and its frozen-name inventory. scripts/scaffold-config.sh's skill-config-key migration and scripts/config-get.sh's superseded-key probe read skill_config_keys. There is no shared loader helper: every reader parses this file itself. The frozen block is enumerated so a later sweep cannot 'helpfully' widen the map -- adding a member there is a behaviour change with its own issue, never a tidy-up.",
 
   "skill_config_keys": {
     "create_issue": "spec"
-  },
-
-  "paths": {
-    "state_dir": { "superseded": ".devflow", "current": ".prflow" },
-    "vendor_dir": { "superseded": ".devflow/vendor/devflow", "current": ".prflow/vendor/prflow" },
-    "scratch_dirs": [
-      { "superseded": ".devflow-scratch", "current": ".prflow-scratch" },
-      { "superseded": ".devflow-tmp", "current": ".prflow-tmp" }
-    ]
   },
 
   "identifiers": [
@@ -35,64 +11,11 @@
       "id": "spec-extension-invocation",
       "superseded": "scripts/load-prompt-extension.sh create-issue",
       "current": "scripts/load-prompt-extension.sh spec",
-      "match": "token",
-      "detail": "The spec pipeline loads its extension by the canonical skill name (issue #216); the create-issue alias forwards without loading an extension. `token` match keeps the rule to this exact invocation so the retained pin quoting it maps across the create-issue -> spec rename."
-    },
-    {
-      "id": "provenance-label",
-      "superseded": "DevFlow",
-      "current": "PRFlow",
-      "match": "token",
-      "detail": "The GitHub provenance label (issue #1003). `token` match, so the unrelated compound `DevFlow-layout` and every prose occurrence of the product name are out of reach: a token rule refuses to fire when the next character continues the token, and `-` counts as a continuation."
-    },
-    {
-      "id": "telemetry-branch",
-      "superseded": "devflow-telemetry",
-      "current": "prflow-telemetry",
-      "match": "prefix",
-      "detail": "The telemetry branch and the artifact names derived from it (issue #1003). `prefix` match, because the shipped names extend it with a hyphen -- `devflow-telemetry-stage-<run>` -- which a token rule would refuse. A consumer's records still stranded on the superseded `devflow-telemetry` branch are migrated onto the current branch by `scripts/migrate-telemetry-branch.sh` (issue #336)."
-    },
-    {
-      "id": "comment-marker-namespace",
-      "superseded": "<!-- devflow:",
-      "current": "<!-- prflow:",
-      "match": "prefix",
-      "detail": "The `<!-- devflow:* -->` comment-marker namespace (issue #1003). `prefix` match, and it is deliberately NARROWER than the bare `devflow:` namespace: the plugin's subagent-override keys (`devflow:code-reviewer`) and the transitional command spellings (`/devflow:implement`) keep the old namespace as a permanent accepted alias, so only the marker form -- which always opens with the HTML comment token -- is renamed."
-    },
-    {
-      "id": "retrospective-state-branch",
-      "superseded": "devflow/learnings-",
-      "current": "prflow/learnings-",
-      "match": "prefix",
-      "detail": "The weekly retrospective's state branch (issue #496). `prefix` match, because the shipped branch names extend it with a date -- `prflow/learnings-2026-09-13`. Issue #1511 retired the producer; the readers (lib/classify-pr-kind.jq, and lib/learnings-store.sh's open-state-PR check) accept the superseded prefix too until this end criterion: the superseded prefix is removed in the first release after the maintainer confirms no repository the retrospective runs in still has an open devflow/learnings-* pull request; it is never removed on a timer. The commit subject gets no map entry because nothing reads it."
-    }
-  ],
-
-  "atomic_unit": [
-    {
-      "id": "state-dir-move",
-      "title": "state directory move",
-      "detail": "the consumer's .devflow/ tree, including its vendor/devflow subdirectory, relocated to .prflow/ (vendor/prflow) with every byte preserved"
-    },
-    {
-      "id": "workflow-content-rewrite",
-      "title": "workflow-content rewrite",
-      "detail": "every .github/workflows/*.yml present on disk that names a superseded path or config key, rewritten in place; the workflow FILENAMES are frozen"
-    },
-    {
-      "id": "marketplace-source-rewrite",
-      "title": "marketplace-source rewrite",
-      "detail": ".claude-plugin/marketplace.json's local plugin source (and the description that names the same path) repointed at the current vendor dir"
-    },
-    {
-      "id": "version-pin-advance",
-      "title": "plugin version pin",
-      "detail": "the consumer's plugin pin renamed devflow_version -> prflow_version and advanced to a ref that contains this layout, so the runtime-vendored plugin and the migrated tree agree"
+      "detail": "The spec pipeline loads its extension by the canonical skill name (issue #216); the create-issue alias forwards without loading an extension."
     }
   ],
 
   "frozen": {
-    "config_keys": [],
     "identifiers": [
       "devflow-marketplace",
       "devflow_module_pin_*",
@@ -111,12 +34,12 @@
       "freeze_version": 1,
       "policy": "AN INVENTORY OF NAMES NOT TO RENAME. This block is NOT a rename table and must never be rendered, summarised or quoted as one. The consumer-facing DEVFLOW_* variables, secrets and environment overrides below are FROZEN under their DEVFLOW_ spelling: no PRFLOW_* read side exists anywhere in the tree, so each name is read under that spelling and only under that spelling. Renaming one does not move a setting -- it deletes it, and most of these delete it SILENTLY (each row's failure_visibility is the answer for that row; do not restate a count here, it rots the moment a row is added or its visibility is re-judged). Only a later tier that ships an actual dual read (PRFLOW_* preferred, DEVFLOW_* still accepted) can unfreeze a row, and it unfreezes it HERE, in the same change that ships the read.",
       "criterion": {
-        "_comment": "An identifier is consumer-facing iff arm A1 or arm A2 selects it. Both arms are mechanical and are implemented by `tools/generators/generate-env-freeze-advisory.py --derive`, which the tier1-rename-migration module runs against the live tree and reconciles with this block: a name the arms select that appears in neither `identifiers` nor `adjudicated_out` turns the suite RED, and so does a recorded name the arms no longer select. So a workflow that starts reading a new vars./secrets. name, or a doc that starts declaring a new operator override, cannot enter or leave the consumer surface without an adjudication recorded here.",
+        "_comment": "An identifier is consumer-facing iff arm A1 or arm A2 selects it. Both arms are mechanical and are implemented by `tools/generators/generate-env-freeze-advisory.py --derive`, and the frozen-name-contracts module runs the same script's `--audit` against the live tree: a name the arms select that appears in neither `identifiers` nor `adjudicated_out` turns the suite RED, and so does a name in `identifiers` the arms no longer select.",
         "A1": "Cloud channel -- the name appears as `secrets.<NAME>` or `vars.<NAME>` in a workflow install.sh ships. The consumer sets it in GitHub repository/organization settings; the tree can only read it.",
         "A2": "Operator channel -- the name is read as an ambient environment variable (a `${NAME:-...}` / `${NAME:=...}` / `$NAME` / `os.environ` read) by a shipped `install.sh` / `scripts/` / `lib/` file AND is declared in a consumer-facing document. The consumer sets it in a shell profile or an install one-liner.",
         "A2_doc_declaration_rationale": "The doc-declaration clause is what makes A2 select the OPERATOR surface rather than the harness. The read-and-never-internally-assigned mechanics alone select 25 names, almost all of them internal tuning knobs no consumer has ever been told about (DEVFLOW_REFRESH_*, DEVFLOW_TELEMETRY_MAX_*, DEVFLOW_GH_WRAPDIR, DEVFLOW_RECORDER_*, ...). An advisory that raised those to the same salience as DEVFLOW_APP_ID would bury the six names that actually matter. A name a consumer was never told to set cannot be a name a consumer renames.",
         "never_assigned_internally": "A2's never-assigned-internally clause is applied as a RECORDED ADJUDICATION per candidate rather than as a third grep, because a single name can be internally supplied to one reader and operator-supplied to another. DEVFLOW_REF is exactly that: `.github/actions/vendor-plugin/action.yml` assigns it for vendor-slice.sh's fetch branch, while `install.sh` reads it from the operator's own environment. A blanket assignment grep would delete DEVFLOW_REF from the consumer surface on the strength of a producer that never reaches install.sh. Every candidate the arms select is therefore resolved into `identifiers` or `adjudicated_out`, with the deciding evidence written down.",
-        "shipped_workflows": ["devflow.yml", "devflow-implement.yml"],
+        "shipped_workflows": ["devflow.yml", "devflow-implement.yml", "devflow-retrospective.yml"],
         "consumer_docs": ["README.md", "docs/internal/install.md", "docs/internal/cloud-setup.md"]
       },
       "pair_asymmetry": "The asymmetry inverts what a careful consumer would guess. Rename the SECRET alone and the mint step fails loudly -- you find out immediately. Rename the VARIABLE alone and nothing fails: the mint is gated on `vars.<NAME> != ''`, an unresolvable name reads exactly like `deliberately not configured`, so every job falls back to `steps.app-token.outputs.token || secrets.GITHUB_TOKEN` and the run goes GREEN under a degraded identity. Rename BOTH -- the natural thing to do, since they are one setting in the consumer's head -- and the variable's silent skip gates off the secret's loud guard, so the loud half never runs. The safe rename order is therefore the one nobody would guess, which is the reason this block exists.",
@@ -367,19 +290,7 @@
       ]
     },
 
-    "_comment": "record_paths are RELATIVE TO THE STATE DIRECTORY: they move with it, and their bytes are never rewritten (they are append-only history and frozen census snapshots, so an edit falsifies the record). env_identifiers is issue #1004's Tier 3 record -- an inventory of DEVFLOW_* names that are NOT renamed, never a rename table. The DevFlow label, the devflow-telemetry branch and the <!-- devflow:* --> comment markers left this block in Tier 2 (#1003) and now live in the top-level identifiers block; the subagent-override namespace (devflow:<agent>) and the transitional /devflow:<command> spellings stay frozen, which is why the marker rule carries the HTML comment token rather than a bare devflow: prefix."
-  },
-
-  "retained_unshipped_workflows": [
-    "devflow-review.yml"
-  ],
-
-  "transitional_read_through": {
-    "applies_to": "state_dir",
-    "rule": "A reader resolves the current state directory first. Only when that path is absent AND the superseded one is present does it fall back, and every such resolution writes a stderr breadcrumb naming /prflow:init. The fallback exists because a consumer's plugin can auto-update ahead of any migration run (init registers the marketplace with autoUpdate: true), so without it the very next plugin update would resolve an absent config and silently revert every `// default` extraction.",
-    "not_applies_to": "config_keys",
-    "not_applies_reason": "Issue #988 ruled out a read-through for the config keys: a silent key fallback makes the migration unobservable and therefore permanent. Key migration is detected instead -- scripts/config-get.sh's superseded-key breadcrumb and the shared .github/actions/read-project-config/project.sh per-family ::error:: guards.",
-    "end_criterion": "The state-directory fallback is removed in the first release after the maintainer has walked every known consumer through /prflow:init and confirmed no repository still carries a .devflow/ directory. Until that is confirmed the fallback stays; it is not removed on a timer."
+    "_comment": "record_paths are RELATIVE TO THE STATE DIRECTORY: they move with it, and a rename never rewrites their bytes. env_identifiers is issue #1004's Tier 3 record -- an inventory of DEVFLOW_* names that are NOT renamed, never a rename table."
   },
 
   "skill_extension_read_through": {

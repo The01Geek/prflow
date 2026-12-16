@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-"""Run deterministic Phase 1 preflight checks for /devflow:implement.
+"""Run deterministic Phase 1 preflight checks for /prflow:implement.
 
 The dependency subcommand owns the declared sequencing-dependency recognizer.
 It prints one machine-readable outcome so the Phase 1 procedure can decide

@@ -230,19 +230,13 @@ def _repo_root() -> Path:
 
 def _config_path(explicit: str | None) -> Path:
     """The config file to read: a non-empty explicit --config verbatim, else
-    <repo-root>/.prflow/config.json (with a .devflow fallback when only that exists)."""
+    <repo-root>/.prflow/config.json."""
     if explicit is not None and explicit.strip():
         return Path(explicit.strip())
     toplevel = _git_toplevel()
     if toplevel is not None:
         _warn_ancestor_config(toplevel, "render-pr-provenance-line.py", "pass --config <path>")
-    root = toplevel or Path.cwd()
-    canonical = root / ".prflow" / "config.json"
-    if not canonical.exists():
-        superseded = root / ".devflow" / "config.json"
-        if superseded.exists():
-            return superseded
-    return canonical
+    return (toplevel or Path.cwd()) / ".prflow" / "config.json"
 
 
 def model_effort_permitted(explicit_config: str | None) -> bool:

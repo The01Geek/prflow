@@ -104,7 +104,6 @@ fi
 DECISION="$("$DEVFLOW_JQ" -sr \
   --arg expected "$EXPECTED_MARKER" \
   --arg current '<!-- prflow:review-progress run=' \
-  --arg superseded '<!-- devflow:review-progress run=' \
   --arg status '**Status:** 🚀 Reviewing' '
   def textbody:
     (.body // "") | if type == "string" then . else "" end;
@@ -112,7 +111,7 @@ DECISION="$("$DEVFLOW_JQ" -sr \
     (textbody | split("\n") | map(select(startswith("**Status:**"))) | .[0] // "");
   def bot_progress:
     ((.user.type // "") == "Bot")
-    and (textbody | startswith($current) or startswith($superseded));
+    and (textbody | startswith($current));
   def active_candidate:
     bot_progress and (statusline == $status);
   def owns($marker):

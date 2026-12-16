@@ -101,14 +101,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-# Resolve the state-config path through the shared #295/#1002 contract so a consumer
-# still carrying a superseded `.devflow/` config is read-through and breadcrumbed exactly
-# as every other Python reader does, rather than this helper hard-coding `.prflow/`.
+# Resolve the state-config path through the shared #295 contract (lib/state_dir.py).
 try:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
     from state_dir import state_config_path as _state_config_path
 except Exception:  # pragma: no cover - partial-copy / exec'd-source arm
-    def _state_config_path(repo_root, filename="config.json", stream=None):
+    def _state_config_path(repo_root, filename="config.json"):
         return str(Path(repo_root) / ".prflow" / filename)
 
 # The shared per-shard provenance contract (issue #419), a sibling under scripts/. The

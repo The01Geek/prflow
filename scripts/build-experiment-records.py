@@ -17,11 +17,10 @@ Writes one JSON line per merged PR into `.prflow/learnings/experiment-records.js
   * the Important-finding count parsed from the run-keyed `prflow:review-progress`
     comment, joined via `review.commit_id` == the comment's "Reviewed HEAD:" line —
     the engine's own join (see skills/review/SKILL.md, cited as the normative source);
-  * the permission-denial count (from the `PRFlow Review` check-run output[summary],
-    also accepting the superseded `Devflow Review` name on historical check-runs,
-    for PRs after issue #431, with a best-effort check-run-annotation fallback for
-    historical PRs) carried VERBATIM — `unavailable` stays `unavailable`, and no path
-    coerces an unestablished count to 0;
+  * the permission-denial count (from the efficiency record's `permission_denials`
+    (issue #1064 D2), else the historical `Devflow Review` check-run output[summary]
+    and its best-effort annotation fallback) carried VERBATIM — `unavailable` stays
+    `unavailable`, and no path coerces an unestablished count to 0;
   * the config fingerprint (from the efficiency record's `config_fingerprint`, else a
     `git show <merge_sha>:.prflow/config.json` fallback, with the source marked).
 
@@ -86,19 +85,13 @@ GIT = os.environ.get("DEVFLOW_GIT") or "git"
 
 STORE_SCHEMA_VERSION = 2
 PROGRESS_MARKER = "<!-- prflow:review-progress"
-# PRFlow writes the current spelling; every artifact created before the rename carries the superseded one and no body is rewritten, so readers accept BOTH (issue #1003). Historical analysis reads mostly pre-rename comments, so the
-# superseded alternative is the one that carries the existing corpus.
-PROGRESS_MARKER_SUPERSEDED = "<!-- devflow:review-progress"
 VERDICT_LINE_RE = re.compile(r"^\s*##\s*Verdict:\s*(.+?)\s*$", re.MULTILINE)
 # The producer marker (issue #1030). scripts/post-review-verdict.sh — never the reviewing
 # agent — writes it as line 1 of a review body and as the line after the run key in the
 # run-keyed progress comment, so ONLY those first two lines are scanned: a review body
 # routinely QUOTES this contract inside a finding, and a quoted marker is prose. Two
 # markers in that window is ambiguous and reads as none, falling back to the transitional
-# `## Verdict:` line rather than picking one. Only the `prflow:` spelling is accepted —
-# the marker postdates the #1003 rename, so no persisted artifact can carry a `devflow:`
-# one; that issue's dual-read rule governs the review-PROGRESS marker above, which is
-# unchanged.
+# `## Verdict:` line rather than picking one.
 VERDICT_MARKER_RE = re.compile(
     r"^<!-- prflow:review-verdict head=(?P<head>[0-9a-fA-F]{40}) verdict=(?P<verdict>APPROVE|REJECT) -->$"
 )
@@ -636,11 +629,8 @@ def _slug_variants(branch):
     return v
 
 
-# The shipped default and its pre-rename spelling (issue #1003). Named constants
-# because the detection arm in `_index_efficiency` compares against both, and a
-# re-spelled literal there would silently stop detecting an unmigrated repository.
+# The shipped default telemetry branch.
 _TELEMETRY_BRANCH_DEFAULT = "prflow-telemetry"
-_TELEMETRY_BRANCH_SUPERSEDED = "devflow-telemetry"
 
 
 def _telemetry_branch(repo_root):
@@ -776,7 +766,7 @@ def _efficiency_entry(record, run_id):
         # Permission-denial forensics floor (issue #1064 D2): pass the top-level
         # `permission_denials` object through VERBATIM. This is the RESTORED producer for
         # the `permission_denials_count` field whose producer half #936 removed (the
-        # deleted `Devflow Review` check-run summary line). `None` when the record carries
+        # deleted review check-run summary line). `None` when the record carries
         # no denial data.
         "permission_denials": record.get("permission_denials"),
         # Run profile (issue #2006): the top-level `run_profile` object passes through
@@ -800,28 +790,6 @@ def _run_id_from_stem(stem, slug):
     """run_id = filename stem with the `<slug>-` prefix stripped (else the whole
     stem)."""
     return stem[len(slug) + 1:] if stem.startswith(slug + "-") else stem
-
-
-def _count_superseded_efficiency(repo_root):
-    """Count efficiency records stranded on the superseded telemetry branch, read under
-    the path THAT branch uses — `.devflow/logs/efficiency/`, the pre-#1003 spelling the
-    current writer never writes, never the canonical `.prflow/` path which is empty on
-    that branch (issue #1826). Returns the number of `.json` blobs, or None when the ref
-    is absent OR exists but its tree could not be read (an UNESTABLISHED count that is
-    warned about here and never silently zero); a positive int is the only report trigger."""
-    rc_s, _, _ = _run([GIT, "-C", str(repo_root), "rev-parse", "--verify",
-                       "--quiet", f"{_TELEMETRY_BRANCH_SUPERSEDED}^{{commit}}"])
-    if rc_s != 0:
-        return None
-    rc_l, out_l, err_l = _run([GIT, "-C", str(repo_root), "ls-tree", "-r", "--name-only",
-                               _TELEMETRY_BRANCH_SUPERSEDED, "--",
-                               ".devflow/logs/efficiency/"])
-    if rc_l != 0:
-        _warn(f"the superseded {_TELEMETRY_BRANCH_SUPERSEDED} branch is present but its "
-              f".devflow/logs/efficiency/ tree could not be read (ls-tree rc={rc_l}): "
-              f"{(err_l or '').strip()[:160]} — cannot establish how many records are stranded")
-        return None
-    return sum(1 for p in out_l.splitlines() if p.strip().endswith(".json"))
 
 
 def _index_efficiency(eff_dir, repo_root=None, branch=None):
@@ -908,35 +876,6 @@ def _index_efficiency(eff_dir, repo_root=None, branch=None):
             _warn(f"could not establish whether telemetry branch {br} exists "
                   f"(git rev-parse rc={rc_v}): {(err_v or '').strip()[:160]} — telemetry-branch "
                   f"cost rows unestablished for this run")
-        # Stranded-record DETECTION only (issue #1826/#1003) — reports records stranded on the
-        # pre-rename devflow-telemetry branch; still ingests from exactly one branch and mutates
-        # no ref. Skip only when the resolved branch IS the superseded one (else it self-reports).
-        if br != _TELEMETRY_BRANCH_SUPERSEDED:
-            sup_count = _count_superseded_efficiency(repo_root)
-            if sup_count:
-                plural = "" if sup_count == 1 else "s"
-                if rc_v == 1 and br == _TELEMETRY_BRANCH_DEFAULT:
-                    # Canonical absent: the records are stranded and this run reads none of
-                    # them. scripts/migrate-telemetry-branch.sh (issue #336) restages each
-                    # record at its .prflow/ path and persists it onto the current branch, so
-                    # the remedy is to run /prflow:init rather than a manual branch-rename push.
-                    _warn(f"telemetry branch {br} is absent but the superseded "
-                          f"{_TELEMETRY_BRANCH_SUPERSEDED} branch is present with {sup_count} "
-                          f"efficiency record{plural} under .devflow/logs/efficiency/: this "
-                          f"repository's telemetry records have not been moved, so every cost "
-                          f"row on that branch is invisible to this run. Run /prflow:init to "
-                          f"migrate them onto {br}")
-                else:
-                    # Canonical present (or unestablished): the two are independent orphan refs.
-                    # scripts/migrate-telemetry-branch.sh (issue #336) merges the stranded
-                    # records onto the current branch without discarding any canonical record,
-                    # so the remedy is the same /prflow:init run.
-                    _warn(f"the superseded {_TELEMETRY_BRANCH_SUPERSEDED} branch is present "
-                          f"with {sup_count} efficiency record{plural} under "
-                          f".devflow/logs/efficiency/ that this run does not read: the canonical "
-                          f"{br} branch is present, so these are stranded on a divergent branch "
-                          f"and every cost row on it is invisible to this run. Run /prflow:init "
-                          f"to migrate them onto {br}")
         if rc_v == 0:
             rc, out, err = _run([GIT, "-C", str(repo_root), "ls-tree", "-r", "--name-only",
                                  br, "--", ".prflow/logs/efficiency/"])
@@ -1044,8 +983,7 @@ def _verdict_marker_match(body):
     exact marker literal; anything else — no marker, two markers, a shape that does not
     match, a non-string body — returns None. Both `_verdict_marker` and
     `_verdict_marker_head` read their group off this one scan so they cannot disagree on
-    which line is THE marker. See VERDICT_MARKER_RE for why the window is two lines and
-    why the `devflow:` spelling is not accepted.
+    which line is THE marker. See VERDICT_MARKER_RE for why the window is two lines.
     """
     if not isinstance(body, str):
         return None
@@ -1154,8 +1092,7 @@ def _resolve_verdict_and_important(repo, pr):
     if not reviews_ok or not comments_ok:
         verdict_source = "fetch-failed"
     progress = [c for c in (comments or [])
-                if PROGRESS_MARKER in ((c or {}).get("body") or "")
-                or PROGRESS_MARKER_SUPERSEDED in ((c or {}).get("body") or "")]
+                if PROGRESS_MARKER in ((c or {}).get("body") or "")]
 
     if reviews:
         completed = [r for r in reviews
@@ -1342,19 +1279,18 @@ def _denials_from_eff(eff_runs):
 
 
 def _resolve_denials(repo, shas):
-    """Returns (value_verbatim, source). Forward path: the `PRFlow Review` check-run
-    (or the superseded `Devflow Review` name on historical check-runs)
+    """Returns (value_verbatim, source). Summary path: the `Devflow Review` check-run
     output[summary] `permission_denials_count:` line, parsed line-bound (issue #435).
     Historical fallback: annotations on that check-run (positive-count-only
     — a historical zero is indistinguishable from unavailable, stated in provenance). The
     fallback is OPPORTUNISTIC: it recovers a count only if a "recorded N permission denial(s)"
-    annotation is attached to the `PRFlow Review` check-run itself — a `::warning::`
+    annotation is attached to the `Devflow Review` check-run itself — a `::warning::`
     emitted by surface-execution-diagnostics attaches to the Actions job check-run, not
     this one, so many historical PRs will not recover via this path (they simply read
     `absent`, never a fabricated 0). Value is carried VERBATIM (`unavailable` stays
     `unavailable`); no path coerces an unestablished count to 0.
 
-    TWO PHASES (issue #435). Phase 1 scans EVERY probed sha's `PRFlow Review` summaries in
+    TWO PHASES (issue #435). Phase 1 scans EVERY probed sha's `Devflow Review` summaries in
     iteration order and returns the first VALID token as `(token, "check-run-summary")`;
     each sha's check-runs are cached so phase 2 re-fetches nothing. Phase 2 runs only when
     phase 1 found no valid token, in strict precedence: (a) any check-runs fetch failed →
@@ -1391,7 +1327,7 @@ def _resolve_denials(repo, shas):
     # "absent" — the unknown-is-not-zero provenance analogue (issue #431).
     any_fetch_failed = False
     label_seen = False
-    cached_dr = []  # per-sha `PRFlow Review` (or historical `Devflow Review`) runs, in iteration order (phase-2 fallback reuse)
+    cached_dr = []  # per-sha `Devflow Review` runs, in iteration order (phase-2 fallback reuse)
     # Phase 1: scan every probed sha's summaries; the first VALID token wins.
     for sha in probeable:
         # Paginate: /commits/{sha}/check-runs serves only the first 30 check-runs per
@@ -1410,11 +1346,8 @@ def _resolve_denials(repo, shas):
             for page in crs:
                 if isinstance(page, dict):
                     runs.extend(page.get("check_runs") or [])
-        # Accept both the current "PRFlow Review" name and the superseded
-        # "Devflow Review" so denial counts on historical check-runs (posted
-        # before the rename) still resolve — renamed-with-old-spelling-read-through.
         dr = [c for c in runs
-              if (c or {}).get("name") in ("PRFlow Review", "Devflow Review")]
+              if (c or {}).get("name") == "Devflow Review"]
         cached_dr.append(dr)
         for c in dr:
             summary = ((c.get("output") or {}).get("summary")) or ""

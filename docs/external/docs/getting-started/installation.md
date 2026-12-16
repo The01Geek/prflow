@@ -7,8 +7,6 @@ Install the PRFlow plugin so its skills are available in Claude Code, Codex CLI 
 
 The plugin is named `prflow`. Its marketplace keeps the name `devflow-marketplace` on purpose, so do not rename it. PRFlow depends on no companion plugin.
 
-If you already installed DevFlow, follow [Migrate from DevFlow](/docs/getting-started/migrate-from-devflow) instead of this page.
-
 ## Install the Plugin
 
 <Tabs>

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
-# describe-skip-title.sh — render the deferred 'PRFlow Review' check-run TITLE for a
+# describe-skip-title.sh — render the deferred 'Devflow Review' check-run TITLE for a
 # given precheck skip reason (issue #389).
 #
 # Why a helper rather than an inline `case` in devflow-review.yml (issue #389, mirroring

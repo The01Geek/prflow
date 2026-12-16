@@ -5,10 +5,7 @@
 
 Several PRFlow surfaces have to answer "is this identifier ours?":
 
-  * the vendor trust ladder (`.github/actions/vendor-plugin/vendor-slice.sh`'s
-    `self` branch) -- a SECURITY boundary: a wrong answer here silently executes,
-    or silently declines to execute, trusted helper code;
-  * `install.sh`'s legacy prune (does this stale tree belong to us?);
+  * `install.sh`'s self-install guard (is the target our own checkout?);
   * `scripts/resolve-extra-plugins.sh`'s baked-baseline skip sets;
   * `scripts/resolve-review-overrides.py`'s closed `agent_overrides` allowlist;
   * `scripts/provision-local-settings.sh`'s local marketplace registration.

@@ -19,10 +19,10 @@
 #
 # Idempotent UNION: existing entries are preserved (order kept, no duplicates),
 # so re-running after adding a language picks up only the new tools — this is
-# what makes the "run /devflow:init again after a plugin update" flow safe.
+# what makes the "run /prflow:init again after a plugin update" flow safe.
 #
 # This is called by scripts/scaffold-config.sh (the one shared scaffolder), so
-# BOTH `/devflow:init` and install.sh get detection with no drift. Best-effort:
+# BOTH `/prflow:init` and install.sh get detection with no drift. Best-effort:
 # a missing jq / presets file / config logs a notice and exits 0 — never blocks
 # the scaffold.
 #
@@ -45,10 +45,9 @@
 # Exit codes: always 0 (best-effort). Non-fatal conditions log and skip.
 set -euo pipefail
 
-# State-directory resolution (issue #1002): canonical .prflow/, with the LOUD
-# transitional fallback to a superseded .devflow/ when only that one is present.
-# Guarded source (the lib/resolve-jq.sh discipline): a partially-copied deployment
-# degrades to the canonical name with a breadcrumb instead of aborting under `set -e`.
+# State-directory resolution. Guarded source (the lib/resolve-jq.sh discipline): a
+# partially-copied deployment degrades to .prflow/ with a breadcrumb instead of
+# aborting under `set -e`.
 # Self-directory anchor. `dirname` is NOT one of the tools lib/preflight.sh
 # guarantees, and under `set -e` its failing command substitution aborts the read
 # before a caller default is emitted — so this uses the dirname-free spelling of
@@ -62,7 +61,7 @@ if [ -f "$_DPT_SELF_DIR/../lib/resolve-state-dir.sh" ] \
    && type prflow_state_dir >/dev/null 2>&1; then
   :
 else
-  echo "prflow: resolve-state-dir.sh not found in ../lib relative to ${BASH_SOURCE[0]} — using the canonical .prflow/ with no transitional fallback" >&2
+  echo "prflow: resolve-state-dir.sh not found in ../lib relative to ${BASH_SOURCE[0]} — using .prflow/" >&2
   prflow_state_dir() { printf '%s' "${1:-}/.prflow"; }
 fi
 

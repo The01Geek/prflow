@@ -5,12 +5,11 @@
 # should fire a bounded no-verdict auto-resume, and if so emit the re-trigger
 # marker for the CURRENT head (issue #408).
 #
-# The review-side sibling of the /devflow:implement stall backstop
+# The review-side sibling of the /prflow:implement stall backstop
 # (scripts/stall-backstop-decide.sh + devflow-implement.yml). A headless review
 # run can end "success" with NO verdict — the SDK session ends the moment the
 # model emits a tool-call-free turn (e.g. after ScheduleWakeup while an agent is
-# still pending), so the required `PRFlow Review` check fails "incomplete —
-# re-run needed" and a human must manually re-trigger. This helper owns the
+# still pending), so the run posts no verdict and a human must manually re-trigger. This helper owns the
 # ENTIRE fire/no-fire decision — config read, verdict guard, attempt count, App-
 # token guard, marker construction — so lib/test/run.sh can drive every arm
 # deterministically (an inline `case` in YAML is untestable; the same rationale
@@ -164,13 +163,6 @@ fi
 #    derive-review-verdict.sh: an unreadable count must not read as "0 attempts"
 #    and resume unbounded.
 MARKER_PREFIX="<!-- prflow:review-backstop head=${HEAD_SHA} "
-# PRFlow writes the current spelling; a resume comment posted before the rename
-# carries the superseded one and no body is rewritten (issue #1003). The count is
-# the UNION of both -- counting only one spelling would RESET the cap across the
-# rename boundary and grant up to MAX extra auto-resumes for a head that had
-# already exhausted it. `select(A or B)` is a union over comments, not a sum over
-# spellings, so a single comment carrying both is still counted once.
-MARKER_PREFIX_SUPERSEDED="<!-- devflow:review-backstop head=${HEAD_SHA} "
 if ! COMMENTS_JSON=$("$DEVFLOW_GH" api --paginate "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" 2>/dev/null); then
   echo "request-review-backstop: issue-comments query failed for PR #$PR_NUMBER — the attempt count is unknowable, so the cap cannot be enforced; failing closed to no-fire (never resume on an unread count)." >&2
   emit no-fire count-unreadable
@@ -178,8 +170,8 @@ fi
 # `-s`/`add` normalizes the `--paginate` shape (one array → [[...]], concatenated
 # pages → [[...],[...]]); a non-array error payload still errors in `map()`,
 # keeping the parse fail-closed rather than miscounting as 0.
-if ! ATTEMPTS=$(printf '%s' "$COMMENTS_JSON" | "$DEVFLOW_JQ" -rs --arg m "$MARKER_PREFIX" --arg s "$MARKER_PREFIX_SUPERSEDED" \
-      'add | map(select(((.body // "") | contains($m)) or ((.body // "") | contains($s)))) | length' 2>/dev/null); then
+if ! ATTEMPTS=$(printf '%s' "$COMMENTS_JSON" | "$DEVFLOW_JQ" -rs --arg m "$MARKER_PREFIX" \
+      'add | map(select((.body // "") | contains($m))) | length' 2>/dev/null); then
   echo "request-review-backstop: issue-comments JSON could not be parsed (jq failed or the comments payload was not an array) — the attempt count is unknowable; failing closed to no-fire." >&2
   emit no-fire count-unreadable
 fi
@@ -194,7 +186,7 @@ if [ "$ATTEMPTS" -ge "$MAX" ]; then
 fi
 
 # Fire: emit the next attempt number and the marker the workflow embeds in the
-# `/devflow:review` re-trigger comment.
+# `/prflow:review` re-trigger comment.
 NEXT=$((ATTEMPTS + 1))
 MARKER="<!-- prflow:review-backstop head=${HEAD_SHA} attempt=${NEXT} -->"
 echo "request-review-backstop: firing backstop resume attempt $NEXT of $MAX for HEAD $HEAD_SHA on PR #$PR_NUMBER." >&2

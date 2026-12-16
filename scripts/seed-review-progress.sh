@@ -111,7 +111,7 @@ normalize_body() {
       if [ "$first_line" = true ]; then
         first_line=false
         case "$body_line" in
-          '<!-- prflow:review-progress run='*|'<!-- devflow:review-progress run='*) continue ;;
+          '<!-- prflow:review-progress run='*) continue ;;
         esac
       fi
       # Rewrite the `**Run:**` line to the helper-composed run link (issue #1536), so a
@@ -241,9 +241,9 @@ if WP="$("$WORKPAD_PY" id "$PR_NUMBER" --marker "$MARKER" 2>"$ERRF")"; then
   exit 0
 elif [ "$?" -eq 2 ] && [ ! -s "$ERRF" ]; then
   # exit 2 AND silent ⇒ cmd_id's clean absence. This run's first write: create it. The
-  # helper owns the marker/body agreement: prepend the authoritative marker and
-  # remove a caller-authored current or superseded marker from line one. Preserve
-  # every other line verbatim (apart from normalizing a missing final newline).
+  # helper owns the marker/body agreement: normalize_body prepends the authoritative
+  # marker, drops a caller-authored review-progress marker from line one and rewrites
+  # the **Run:** line.
   NORMALIZED_BODY="$(mktemp 2>/dev/null)" || NORMALIZED_BODY=""
   if normalize_body "$NORMALIZED_BODY" "$MARKER" "$BODY_FILE" "$ERRF" "$RUN_LINK" \
      && WP="$("$WORKPAD_PY" create "$PR_NUMBER" "$NORMALIZED_BODY" 2>>"$ERRF")"; then

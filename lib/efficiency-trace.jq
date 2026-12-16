@@ -1,5 +1,5 @@
 # efficiency-trace.jq — derives the per-run subagent effectiveness view from
-# the /devflow:review-and-fix per-iteration workpads.
+# the /prflow:review-and-fix per-iteration workpads.
 #
 # This is the mechanical heart of the telemetry feature: it reads the
 # `iter-<N>.json` workpads (already on disk under .prflow/tmp/review/<slug>/<run-id>/),
@@ -61,7 +61,7 @@
 # the denominator confound governs reading the rates (docs/internal/efficiency-trace.md).
 #
 # The four buckets above are written in `fix_decision` (review-and-fix) terms.
-# `verdict_for` has a SECOND derivation for standalone-/devflow:review records
+# `verdict_for` has a SECOND derivation for standalone-/prflow:review records
 # (run-level `source == "review"`), where there is no `fix_decision`: a finding's
 # `contributed_to_verdict` boolean replaces applied-fix as the effectiveness
 # signal — `noise` = the agent raised findings but none satisfied
@@ -129,7 +129,7 @@ def agent_disposition($returned; $roster_established; $failed_established; $is_f
 # Two derivations, selected by the `$review_mode` arg (the run-level `source`):
 #   * review-and-fix records carry `fix_decision` (applied/pushed_back/advisory) —
 #     "effective" means the finding led to an APPLIED fix.
-#   * standalone /devflow:review records carry `contributed_to_verdict` (a boolean)
+#   * standalone /prflow:review records carry `contributed_to_verdict` (a boolean)
 #     instead — review never fixes, so "effective" means the finding CONTRIBUTED
 #     to the verdict (drove the REJECT or was counted in APPROVE-with-notes), and
 #     `noise` means the agent raised findings but none satisfied
@@ -329,7 +329,7 @@ def iter_view:
       # separate, per-agent channel and does not set this iteration-level flag.
       phase3_failed_agents_present: $failed_direct_present,
       telemetry: ($it | if (type == "object" and has("telemetry") and .telemetry != null) then .telemetry else "unavailable" end),
-      # Which skill produced this iteration: "review" (standalone /devflow:review)
+      # Which skill produced this iteration: "review" (standalone /prflow:review)
       # vs the default review-and-fix loop. Carried so a cross-run analyzer can
       # segment effectiveness by originating skill (both write into the same
       # .prflow/logs/efficiency/ store; the filename does not disambiguate them).
@@ -475,7 +475,7 @@ def iter_view:
       # Originating skill for the whole run, taken from the workpads (each iter
       # may carry `source`; default to the historical producer when absent so
       # existing review-and-fix records read unchanged). Assumes one source per
-      # run (a run is either a /devflow:review pass or a review-and-fix loop, never
+      # run (a run is either a /prflow:review pass or a review-and-fix loop, never
       # both) — takes the first non-null. Per-iteration `verdict_for` still keys
       # off each iter's own `source`, so a (not-currently-produced) mixed-source
       # run would still classify each iteration correctly even though this

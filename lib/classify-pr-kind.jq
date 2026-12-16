@@ -11,15 +11,14 @@
 #
 # $impl_prefix is the adopter's implementation-bot branch prefix
 # (prflow_retrospective.implementation_branch_prefix, default "claude/").
-# PRFlow's own internal state-branch prefixes are matched below (the current spelling
-# and the superseded one both, until it is retired); see lib/rename-map.json identifiers
-# id "retrospective-state-branch". These are PRFlow conventions, intentionally fixed.
+# PRFlow's own internal state-branch prefix is matched below. It is a PRFlow
+# convention, intentionally fixed.
 #
 # This filter MIRRORS lib/scan.sh's union retrospection predicate so a PR that
-# scan SELECTS is not then dropped here: a DevFlow-labelled PR, or a
+# scan SELECTS is not then dropped here: a PRFlow-labelled PR, or a
 # watched-author PR that closes an issue, classifies as "implementation" even
 # when its branch matches no prefix — PRFlow's own branches are
-# issue-<N>-<slug>, which match neither "claude/" nor the state-branch prefixes. An
+# issue-<N>-<slug>, which match neither "claude/" nor the state-branch prefix. An
 # EMPTY $impl_prefix disables the prefix arm; it must NOT startswith-match every
 # branch (the match-all bug scan.sh also guards). $labels entries may be objects
 # ({name}) or bare strings; each input array defaults so a missing arg never
@@ -29,9 +28,9 @@
 #   "implementation"      -- run the full per-PR retrospective
 #   "skip"                -- not a retrospected branch (state-carrier or unrelated)
 
-(($labels // []) | map(if type == "object" then (.name // "") else . end) | any(. == "PRFlow" or . == "DevFlow")) as $has_devflow_label
+(($labels // []) | map(if type == "object" then (.name // "") else . end) | any(. == "PRFlow")) as $has_devflow_label
 | ((($closing // []) | length) > 0) as $closes_issue
-| if   (($branch | startswith("prflow/learnings-")) or ($branch | startswith("devflow/learnings-"))) then "skip"
+| if   ($branch | startswith("prflow/learnings-")) then "skip"
   elif (($impl_prefix != "") and ($branch | startswith($impl_prefix))) then (if $watched then "implementation" else "skip" end)
   elif $has_devflow_label                                            then "implementation"
   elif ($watched and $closes_issue)                                  then "implementation"

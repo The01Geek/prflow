@@ -48,7 +48,7 @@ Print the top-level key names to check the exact spelling and nesting:
 jq 'keys' .prflow/config.json
 ```
 
-Current families begin with `prflow`, such as `prflow_implement` and `prflow_review`. Running `/prflow:init` migrates supported older family names and backfills newly added keys.
+Current families begin with `prflow`, such as `prflow_implement` and `prflow_review`. Running `/prflow:init` backfills newly added keys.
 
 Then check the execution path. These are the common mismatches:
 
