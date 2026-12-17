@@ -34,7 +34,7 @@ claude /prflow:init   # launches Claude Code and scaffolds your config
 /prflow:implement <issue_number>
 ```
 
-The local tier runs **with zero configuration** — every value already has a built-in default. `/prflow:init` is recommended: it registers the marketplace so Claude Code keeps the plugin auto-updated (an unpinned registration that tracks the plugin repo's default branch) and writes a `.prflow/config.json` you can tweak. See **[Installing and updating](https://prflow.ai/docs/getting-started/installation)** for the full options and [Requirements](#requirements) for the handful of tools it expects on your PATH.
+The local tier runs **with zero configuration** — every value already has a built-in default. `/prflow:init` is recommended: it adds the marketplace registration to the project settings when missing, with `autoUpdate: true` (an unpinned registration that tracks the plugin repo's default branch), and skips it in some cases, for example when your user settings register the marketplace from a different source; it reports whether auto-update is off or not confirmed, and writes a `.prflow/config.json` you can tweak. See **[Installing and updating](https://prflow.ai/docs/getting-started/installation)** for the full options and [Requirements](#requirements) for the handful of tools it expects on your PATH.
 
 ## Why PRFlow
 

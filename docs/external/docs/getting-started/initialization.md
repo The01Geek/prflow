@@ -90,9 +90,11 @@ Nothing here is committed for you. Initialization creates no Git commit on any p
 </Accordion>
 
 <Accordion title="The project marketplace registration">
-  Initialization deep-merges the PRFlow marketplace registration into the project `.claude/settings.json`. The registration enables `prflow@devflow-marketplace` and tracks the marketplace repository's default branch with `autoUpdate: true`.
+  Initialization deep-merges the PRFlow marketplace registration into the project `.claude/settings.json` and enables `prflow@devflow-marketplace`. A marketplace entry it adds tracks the marketplace repository's default branch with `autoUpdate: true`. It skips the marketplace entry in some cases, for example when your user settings register `devflow-marketplace` from a different source.
 
-  This write happens immediately, with no separate confirmation. It lands in a committed project file, so anyone who clones the repository inherits it, and because the registration is unpinned a change on the marketplace's default branch changes what runs in the editor. Review it before you commit.
+  The settings files cannot show whether auto-update is actually on, so whenever the settings step succeeds, initialization prints an `auto-update:` line reporting auto-update as off or not confirmed, never as on, with the step to check it: run `/plugin`, open the **Marketplaces** tab and select the marketplace.
+
+  This write happens immediately, with no separate confirmation. It lands in a committed project file, so anyone who clones the repository inherits it, and because the registration is unpinned, while auto-update is on a change on the marketplace's default branch changes what runs in the editor. Review it before you commit.
 </Accordion>
 
 <Accordion title="The user-scope task-tools opt-in">
@@ -131,7 +133,7 @@ Initialization can offer to do more than scaffold files. Every offer below asks 
     | `.prflow/config.json` | Detected setup commands, service configuration and tool permissions. |
     | `.prflow/config.schema.json` | The refreshed schema from the release you installed. |
     | `.prflow/skill-extensions/*.md.example` | Newly added examples. They stay inert until you rename them. |
-    | `.claude/settings.json` | The unpinned, auto-updating marketplace registration that your collaborators inherit. |
+    | `.claude/settings.json` | The unpinned marketplace registration that your collaborators inherit. |
     | `.github/workflows/`, `.github/actions/` | The cloud-tier workflows and actions, present when a workflow tier is enabled. |
   </Step>
   <Step title="Tighten the Tool Allowlists">

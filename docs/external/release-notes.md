@@ -11,6 +11,12 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## v2.73.0 — December 17, 2026
+
+- **Initialization no longer claims the PRFlow marketplace is auto-updating.** It now reports auto-update as off or not confirmed, with the step to check and turn it on, and the installation guide explains how to enable auto-update. (#4292)
+- **The implement acceptance-criteria check's instructions now send an output path it adds to a command, such as a `sqlcmd -o` log, to its own scratch folder.** (#4008)
+- **The Release Notes page opens each new release with a heading naming its version.** You can see which version brings a change. (#4276)
+
 ## December 16, 2026
 
 - **PRFlow no longer accepts the old DevFlow spellings of names it has renamed, and no longer warns about them.** Before upgrading, move what you still keep under an old spelling: a `.devflow/` folder with no `.prflow/` beside it to `.prflow/` (`git mv .devflow .prflow`), `devflow*` config keys to `prflow*`, `devflow:<agent>` review overrides to `prflow:<agent>`, `devflow-autopilot` in `allowed_bots` to `prflow-implementer`, and a local `devflow` plugin install to `prflow@devflow-marketplace`. Comment with `/prflow:` instead of `/devflow:`, and update installed cloud workflows together with the plugin. Records on a `devflow-telemetry` branch and PRs labelled only `DevFlow` are no longer read. (#4267)
