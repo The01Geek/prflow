@@ -116,7 +116,7 @@ This verifies `git`, `gh`, `jq`, `python3` (>=3.11), and PyYAML, printing an act
 
 ## Then: provision the local Claude Code settings
 
-This step provisions the plugin auto-update registration into the repo's project `.claude/settings.json`:
+This step provisions the PRFlow marketplace registration and plugin enablement into the repo's project `.claude/settings.json`:
 
 ```bash
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/provision-local-settings.sh
@@ -125,12 +125,12 @@ This step provisions the plugin auto-update registration into the repo's project
 This write is UNGATED and happens IMMEDIATELY the moment `/prflow:init` invokes the script — there is no separate opt-in, `--apply`, or confirmation step. Be up front with the user about what it does before they commit it:
 
 - It lands in a committed project file (`.claude/settings.json`). Anyone who clones the repo inherits it — this is not a personal/user-scope setting.
-- The marketplace registration it writes is unpinned — no ref/tag/sha/version — so it carries `autoUpdate: true` and auto-updates from the marketplace repo's default branch. A change on that branch changes what runs in the editor.
+- The marketplace registration it writes is unpinned — no ref/tag/sha/version — and sets `autoUpdate: true`, so while auto-update is in effect a change on the marketplace repo's default branch changes what runs in the editor.
 - The script's own breadcrumb ends "Review the change before committing." — relay that.
 
-With no argument it targets the current repo root and deep-merges the marketplace registration into `.claude/settings.json`, additively and without clobbering anything you already set (the user's value wins at every depth — same no-clobber discipline as the config scaffolder):
+With no argument it targets the current repo root and deep-merges into `.claude/settings.json`, additively and without clobbering anything you already set (the user's value wins at every depth — same no-clobber discipline as the config scaffolder):
 
-- `extraKnownMarketplaces["devflow-marketplace"]` (a `github` source for `The01Geek/prflow`, `autoUpdate: true`) and `enabledPlugins["prflow@devflow-marketplace"] = true`, so Claude Code keeps the PRFlow plugin updated automatically.
+- `extraKnownMarketplaces["devflow-marketplace"]` (a `github` source for `The01Geek/prflow`, `autoUpdate: true`) — skipped in some cases, for example when the user settings already register that marketplace from a different source — and `enabledPlugins["prflow@devflow-marketplace"] = true`.
 
 It is local/interactive-tier only — the cloud (CI) tier consumes no local marketplace install, so a cloud-only `install.sh` run writes no `.claude/settings.json`. It is idempotent (re-running after the keys exist changes nothing) and writes no `permissions.defaultMode`.
 
@@ -183,16 +183,17 @@ The scaffolder also prints `devflow-detect:` lines from the language auto-detect
 - `detected: <langs> — config.json already covers them` — idempotent re-run, nothing changed.
 - `no known language markers detected` or `no usable jq (missing or not executable) …` — no auto-population happened; populate the allowlists and the `setup` block by hand if needed (see `config.schema.json`).
 
-Read the settings provisioner's `devflow-settings:` line and respond:
+Read the settings provisioner's `devflow-settings:` lines and respond to each:
 
-- `provisioned … (added: …)` — the project `.claude/settings.json` gained the listed PRFlow keys; tell the user to review the change before committing, and do not overclaim (it registers the marketplace and enables the plugin, it does not change permission modes).
-- `… already has the PRFlow keys; nothing changed` — idempotent re-run; nothing to report.
+- `provisioned … (added: …)` — the project `.claude/settings.json` gained the listed PRFlow keys; tell the user to review the change before committing, and do not overclaim: say the run registered the marketplace only when the list names `extraKnownMarketplaces[devflow-marketplace]`, and it changes no permission mode.
+- `… already has the PRFlow keys; nothing changed` — idempotent re-run; the settings file is unchanged.
+- `auto-update: …` — relay it verbatim, the nothing-changed run included; never tell the user auto-update is on.
 - `existing … is not readable …`, `existing … is not valid JSON …`, or `existing … is malformed for provisioning …` (exit 2) — the existing `.claude/settings.json` is unusable (unreadable, non-JSON, or wrong shape) and was left unchanged (provisioned nothing), so relay the specific breadcrumb and tell the user to fix the permissions or fix/remove the file, then re-run `/prflow:init` rather than hand-editing it.
 - `existing … contains a NUL byte …` or `existing … could not be read into a variable …` (exit 2) — the existing `.claude/settings.json` was left unchanged (provisioned nothing), so relay the specific breadcrumb and tell the user to fix or remove the file and re-run `/prflow:init` rather than hand-editing it.
 - `existing … is a directory, not a file …` (exit 2) — a directory (or symlink to one) sits at `.claude/settings.json` and it was left unchanged (provisioned nothing), so relay the specific breadcrumb and tell the user to remove or move the directory and re-run `/prflow:init`.
 - `the accepted plugin/marketplace identifier set could not be established …`, `could not compose the PRFlow settings defaults …`, `could not derive the superseded plugin/marketplace identifiers …`, `could not remove the superseded PRFlow registrations … (migration probe failed)`, `could not compute the provisioned settings … (merge failed)`, or `existing … could not be validated for provisioning (the settings-shape check failed)` (exit 2) — an internal identity/derivation step failed and the settings file was left unchanged (provisioned nothing), so relay the breadcrumb and, the identifier source being bundled with the plugin, tell the user to reinstall/update the PRFlow plugin and re-run `/prflow:init`.
 - `could not create <dir> …`, `could not create a temp file in <dir> …`, or `could not write <path> (check permissions and free space) …` (exit 2) — a filesystem write failed and the settings file was left unchanged (provisioned nothing), so relay the breadcrumb and tell the user to check the directory's permissions and free space, then re-run `/prflow:init`.
-- `provisioned <path>: … Review the change before committing.` (a success with no `(added: …)` list) or `provisioned <path> but could not summarize which keys changed (delta probe failed).` (exit 0) — the write succeeded but the change summary was empty or uncomputable, so tell the user the settings were provisioned and to review the change before committing.
+- `provisioned <path>. Review the change before committing.` (a success with no `(added: …)` list) or `provisioned <path> but could not summarize which keys changed (delta probe failed).` (exit 0) — the write succeeded but the change summary was empty or uncomputable, so tell the user the settings were provisioned and to review the change before committing.
 - `no usable jq (missing or not executable) …` (exit 2) — relay the gap (the breadcrumb names the `DEVFLOW_JQ` remedy); the marketplace settings were not provisioned. (The same `jq` the scaffolder needs.)
 - Any other `devflow-settings:` line not matched above — this is the fallback: relay it verbatim to the user, do not hand-edit the settings file, and if it names an exit-2 failure tell the user to re-run `/prflow:init` after addressing the cause it reports.
 

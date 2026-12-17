@@ -15,8 +15,10 @@
 # additively and WITHOUT clobbering any value the user already set:
 #   - extraKnownMarketplaces["devflow-marketplace"]  (a github source for
 #       The01Geek/prflow + autoUpdate:true) and
-#       enabledPlugins["prflow@devflow-marketplace"]=true, so Claude Code keeps
-#       the PRFlow plugin updated.
+#       enabledPlugins["prflow@devflow-marketplace"]=true.
+# Every exit-0 run also prints one `auto-update:` line, built only from the project
+# entry after the merge and the user entry the conflict guard reads. The files cannot
+# show whether auto-update is actually on, so it never reports on.
 #
 # NOTE — this PROJECT-scope provisioner writes no env var of its own: Claude Code
 # honors a permission-gating env var only from user scope (~/.claude/settings.json)
@@ -36,7 +38,7 @@
 #   TARGET_REPO_ROOT  repo root to provision (default: git toplevel, else cwd)
 #
 # Exit codes:
-#   0  settings provisioned, or already complete (a quiet "nothing changed").
+#   0  settings provisioned, or already complete ("nothing changed").
 #   2  any precondition or I/O failure — the existing .claude/settings.json is
 #      a directory (not a regular file), unreadable, could not be read into a
 #      variable, contains a NUL byte, is not valid JSON, or is valid JSON of the
@@ -80,6 +82,9 @@ if ! IDENTITY_JSON="$(python3 "$DEVFLOW_LIB_DIR/plugin_identity.py" --json 2>/de
   warn "the accepted plugin/marketplace identifier set could not be established from lib/plugin-identity.json + .claude-plugin/plugin.json (run 'python3 $DEVFLOW_LIB_DIR/plugin_identity.py --json' to see why); left $SETTINGS unchanged and provisioned nothing."
   exit 2
 fi
+MK="$(printf '%s' "$IDENTITY_JSON" | "$DEVFLOW_JQ" -r .marketplace_canonical)" || MK=""
+MK="${MK//$'\r'/}"
+[ -n "$MK" ] || warn "could not derive the marketplace name from the resolved plugin identity; the auto-update line cannot be evaluated."
 
 # The PRFlow defaults, composed from the derived canonical identifiers. The merge
 # below is `$defaults * $existing`, so the user's value wins at every depth and only
@@ -105,32 +110,49 @@ fi
 # provision-user-settings.sh's $HOME/.claude — Claude Code consults this file, and a project entry
 # written over a different registration here shadows it. Derive the source from $DEFAULTS, not a literal.
 USER_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
-if [ -e "$USER_SETTINGS" ] && [ ! -d "$USER_SETTINGS" ]; then
+# The user marketplace entry for the auto-update line: USER_READ=no on every arm below that
+# skips the read, so the line reports the file unread instead of "no entry".
+USER_ENTRY=null; USER_READ=yes
+if [ -d "$USER_SETTINGS" ]; then
+  USER_READ=no
+  warn "user-scope $USER_SETTINGS is a directory, not a file; skipped the marketplace conflict check and provisioned as usual."
+elif [ -e "$USER_SETTINGS" ]; then
   if [ ! -r "$USER_SETTINGS" ]; then
+    USER_READ=no
     warn "user-scope $USER_SETTINGS is present but not readable; skipped the marketplace conflict check and provisioned as usual."
   else
     user_content=""
     if { IFS= read -r -d '' user_content < "$USER_SETTINGS"; } 2>/dev/null; then
+      USER_READ=no
       warn "user-scope $USER_SETTINGS contains a NUL byte (not valid JSON text); skipped the marketplace conflict check and provisioned as usual."
     elif [ ! -r "$USER_SETTINGS" ]; then
+      USER_READ=no
       warn "user-scope $USER_SETTINGS could not be read; skipped the marketplace conflict check and provisioned as usual."
     else
       case "$user_content" in
         *[![:space:]]*)
           # `if !` fails CLOSED to no-conflict on the guard's OWN jq failure — a
-          # bare assignment would mask the exit status and read USER_VERDICT empty.
-          if ! USER_VERDICT="$(printf '%s' "$user_content" | "$DEVFLOW_JQ" -r \
+          # bare assignment would mask the exit status and read USER_GUARD empty.
+          # Output is "<user entry as JSON> <verdict>"; the verdict is split off by the last space,
+          # so it keeps any CR a native jq.exe appends and compares exactly as a bare verdict would.
+          if ! USER_GUARD="$(printf '%s' "$user_content" | "$DEVFLOW_JQ" -r \
                --argjson defaults "$DEFAULTS" --argjson id "$IDENTITY_JSON" '
                ($id.marketplace_canonical) as $mk
                | (.extraKnownMarketplaces[$mk]) as $u
                | ($defaults.extraKnownMarketplaces[$mk].source) as $want
-               | if ($u | type) == "object" and ($u | has("source"))
+               | ($u | tojson) + " " + (if ($u | type) == "object" and ($u | has("source"))
                    then (if $u.source == $want then "match" else "conflict" end)
                    elif $u == null then "absent"
-                   else "conflict" end' 2>/dev/null)"; then
+                   else "conflict" end)' 2>/dev/null)"; then
+            USER_READ=no
             warn "user-scope $USER_SETTINGS could not be classified (not valid JSON, or jq could not run); skipped the marketplace conflict check and provisioned as usual."
-          elif [ "$USER_VERDICT" = conflict ]; then
-            log "user-scope $USER_SETTINGS already registers the \"$(printf '%s' "$IDENTITY_JSON" | "$DEVFLOW_JQ" -r .marketplace_canonical)\" marketplace against a different source; NOT writing the project extraKnownMarketplaces entry (a project entry would shadow it), provisioning only enabledPlugins."
+          # Several output lines mean several JSON values: never a conflict, and the file is reported unread.
+          elif case "$USER_GUARD" in
+                 *$'\n'*) USER_READ=no; USER_GUARD="null multiple"
+                          warn "user-scope $USER_SETTINGS holds more than one JSON value; skipped the marketplace conflict check and provisioned as usual." ;;
+               esac
+               USER_VERDICT="${USER_GUARD##* }"; USER_ENTRY="${USER_GUARD% *}"; [ "$USER_VERDICT" = conflict ]; then
+            log "user-scope $USER_SETTINGS already registers the \"$MK\" marketplace against a different source; NOT writing the project extraKnownMarketplaces entry (a project entry would shadow it), provisioning only enabledPlugins."
             if ! DEFAULTS="$(printf '%s' "$DEFAULTS" | "$DEVFLOW_JQ" 'del(.extraKnownMarketplaces)')"; then
               warn "could not drop the marketplace entry from the composed defaults after a user-scope conflict; left $SETTINGS unchanged and provisioned nothing."
               exit 2
@@ -325,10 +347,40 @@ if ! MERGED="$("$DEVFLOW_JQ" -n --argjson defaults "$DEFAULTS" --argjson existin
   exit 2
 fi
 
+# The auto-update line, printed on every exit-0 run. Only a JSON boolean counts: the string
+# "false" and null are reported as values, not as off. A failure here never changes the exit status.
+if [ -z "$MK" ] || ! AU_STATE="$("$DEVFLOW_JQ" -nr --argjson m "$MERGED" --argjson u "$USER_ENTRY" \
+     --arg uread "$USER_READ" --arg mk "$MK" '
+  def ent: .extraKnownMarketplaces | if type == "object" then .[$mk] else null end;
+  def au: if type == "object" and has("autoUpdate") then {v: .autoUpdate} else null end;
+  def is($b): .v == $b;
+  def desc($scope):
+    if . == null then "no \($scope) entry was found"
+    elif type != "object" then "the \($scope) entry is not a JSON object, so it has no autoUpdate key"
+    elif (au) == null then "the \($scope) entry has no autoUpdate key"
+    else "the \($scope) entry has autoUpdate \(au.v | tojson)" end;
+  ($m | ent) as $pe
+  | ($pe | au) as $p
+  | (if $uread == "yes" then ($u | au) else null end) as $uv
+  | ($p | is(false)) as $pf | ($p | is(true)) as $pt
+  | ($uv | is(false)) as $uf | ($uv | is(true)) as $ut
+  | if $uread == "yes" and ($pf or $uf) and (($pt or $ut) | not) then
+      "off - the \([if $pf then "project" else empty end, if $uf then "user" else empty end] | join(" and ")) settings \(if $pf and $uf then "entries set" else "entry sets" end) autoUpdate to false."
+    elif ($pt and $uf) or ($pf and $ut) then
+      "not confirmed - the project entry has autoUpdate \($p.v | tojson) and the user entry has autoUpdate \($uv.v | tojson); the project entry value may override the user entry value."
+    else
+      "not confirmed - \($pe | desc("project")); \(if $uread == "yes" then ($u | desc("user")) else "the user settings file could not be read or classified" end)."
+    end' 2>/dev/null)" || [ -z "$AU_STATE" ]; then
+  [ -z "$MK" ] || warn "could not evaluate the auto-update state (the jq step failed); reporting it not confirmed."
+  AU_STATE="not confirmed - the settings entries could not be evaluated."
+fi
+AU_LINE="auto-update: ${AU_STATE//$'\r'/} To check or turn it on: in Claude Code run /plugin, open the Marketplaces tab and select the PRFlow marketplace${MK:+ ($MK)}. DISABLE_UPDATES, DISABLE_AUTOUPDATER or CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns plugin auto-update off and hides that toggle unless FORCE_AUTOUPDATE_PLUGINS=1 is set; this script does not read those variables."
+
 # Only write on a real change (idempotent — no mtime churn on a re-run). Compare
 # canonical (sorted) forms so formatting differences never read as a change.
 if [ "$(printf '%s' "$EXISTING_ORIG" | "$DEVFLOW_JQ" -S .)" = "$(printf '%s' "$MERGED" | "$DEVFLOW_JQ" -S .)" ]; then
   log ".claude/settings.json already has the PRFlow keys; nothing changed."
+  log "$AU_LINE"
   exit 0
 fi
 
@@ -385,7 +437,8 @@ done <<< "$added_raw"
 
 if [ "${#added[@]}" -gt 0 ]; then
   joined="$(printf '%s, ' "${added[@]}")"; joined="${joined%, }"
-  log "provisioned $SETTINGS (added: $joined): the PRFlow marketplace is now registered and auto-updating. Review the change before committing."
+  log "provisioned $SETTINGS (added: $joined). Review the change before committing."
 else
-  log "provisioned $SETTINGS: the PRFlow marketplace is now registered and auto-updating. Review the change before committing."
+  log "provisioned $SETTINGS. Review the change before committing."
 fi
+log "$AU_LINE"

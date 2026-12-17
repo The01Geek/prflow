@@ -429,16 +429,13 @@ def _render_release_notes(release_notes_path: str, proses: list[str], date: str)
     changeset prose inserted under the merge-date heading (issue #2070).
 
     Pure read + assemble (no write), so ``consolidate`` can prove the output is
-    writable-in-memory before touching disk. Reproduces the ``docs-release-notes`` skill's
-    Step 4 placement — the shipped skill body stays byte-untouched, so this is a
-    deliberate reproduction, not a shared call:
+    writable-in-memory before touching disk. Placement:
 
       * the merge date is formatted ``## Month Day, Year`` (built from the date parts via
         ``calendar`` to avoid the GNU-only ``%-d`` strftime directive),
-      * when that heading is absent it is created at the top of the page's date sections —
-        immediately before the most recent existing ``## Month Day, Year`` heading, so any
-        page preamble between the H1 and the first date section is preserved — or directly
-        below the file's first ``# `` H1 when the page has no date section yet (a
+      * when that heading is absent it is created immediately before the page's first ``## ``
+        heading, so any page preamble between the H1 and the first section is preserved — or
+        directly below the file's first ``# `` H1 when the page has no ``## `` section yet (a
         ``# Release Notes`` H1 is created first when the file has none),
       * when the heading is already present each entry is appended under it, after any
         existing entries for that date.
@@ -474,15 +471,13 @@ def _render_release_notes(release_notes_path: str, proses: list[str], date: str)
         )
         h1 = next((i for i, ln in enumerate(lines) if ln.startswith("# ")), None)
         if first_section is not None:
-            # Deviates from issue #2070's literal "directly below the first H1": on a page
-            # with preamble prose that would split; insert at the TOP of the date-section
-            # list (before the most recent existing one) instead. See the workpad AC-rewrite.
+            # Not directly below the H1: that would split the page's preamble prose.
             new_lines = lines[:first_section] + [*block, ""] + lines[first_section:]
         elif h1 is None:
             tail = lines[1:] if lines and lines[0].strip() == "" else lines
             new_lines = ["# Release Notes", "", *block, "", *tail]
         else:
-            # No date section yet: fall back to directly below the H1. Drop one leading
+            # No `## ` section yet: fall back to directly below the H1. Drop one leading
             # blank from the remainder so the trailing blank we add is not doubled.
             rest = lines[h1 + 1 :]
             if rest and rest[0].strip() == "":

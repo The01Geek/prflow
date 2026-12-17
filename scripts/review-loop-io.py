@@ -4,7 +4,7 @@
 """Deterministic review-and-fix loop helpers: setup, PR-head branch-sync, the engine entry's
 close half and prior-iteration inputs, and the source-view deletion a standalone review also runs.
 
-Reached through `review-dirty-tree.sh loop-setup|branch-sync|entry-close|entry-open|views-remove`, the granted
+Reached through `review-dirty-tree.sh loop-setup|branch-sync|entry-close|entry-open|views-remove|live-check`, the granted
 head, so one invocation replaces the run of one-value loop-entry turns
 `references/loop-control.md` costs — the run key, three `config-get.sh` reads each with an inline
 clamp, the telemetry flag, the run directory — and the four by-eye Step 0.5 comparand reads. It
@@ -31,9 +31,16 @@ Subcommands:
                  success is silent, failure emits status error naming the path.
     entry-close  `--contract 3 --run-root DIR --entry step1|shadow --iteration N --branch B`,
                  reached through `review-dirty-tree.sh entry-close`: the fix loop's
-                 after-return half of one engine entry. Branch guard first
-                 (`git rev-parse --abbrev-ref HEAD` vs B: `branch-mismatch` /
-                 `branch-unestablished`, nothing else runs). Tree restoration excludes
+                 after-return half of one engine entry. A live entry (`_source_view_mode` of
+                 its own folder: DIR for step1, DIR-shadow for shadow; a folder that cannot
+                 be examined holds no mode file) is settled first (`_settle_live`); a change
+                 ends in the live stop: status error, step `live-check`, `dirty_check:
+                 unestablished`, `dirty_detail`, `restored: []`, the own folder's views
+                 deleted (`views_left`), exit 1, nothing restored, merged or graded. Then the
+                 branch guard (`git rev-parse --abbrev-ref HEAD` vs B: `branch-mismatch` /
+                 `branch-unestablished`, nothing else runs). A live entry that passed
+                 restores nothing and still reports `dirtied`; for any other
+                 entry the restore below runs. Tree restoration excludes
                  paths under `.prflow/tmp/`. With a usable content record (`entry-open`'s
                  working-tree and index trees) it returns every other tracked path whose
                  index entry or working-tree content changed since then to that state,
@@ -57,8 +64,8 @@ Subcommands:
                  tracked file differs from HEAD (with none, it is `ok` and `dirty_detail`
                  names the cause). A shadow entry then migrates its sibling write directory
                  into the run root, replacing files and merging directories without rewriting
-                 bytes, except that it leaves the sibling's source view folders
-                 where they are; an absent sibling is a no-op. A failed migration emits status
+                 bytes, except that it leaves the sibling's source view folders, mode file and
+                 live-check.json where they are; an absent sibling is a no-op. A failed migration emits status
                  error with the restoration fields, so an unestablished reset still stops the
                  loop. It then deletes the run root's source views as `views-remove` does and,
                  on a shadow entry, the sibling with the views it still holds, adding
@@ -85,10 +92,17 @@ Subcommands:
                  cause goes to stderr). It and entry-close time each removal call for the
                  setup's timing record (`_add_removal` owns when it is written).
                  Parsed by hand: every refused operand prints a status `error` line and exits 2.
+    live-check   `--run-dir DIR`: for a live DIR, `_settle_live`'s result printed as {status:
+                 unchanged|changed, detail}; for any other DIR {status: not-live, detail},
+                 comparing and writing nothing. Exit 0 for all three. Parsed by hand like
+                 views-remove: a missing or extra operand, an unknown flag, an unsubstituted
+                 placeholder, or a DIR that does not exist or cannot be examined is a usage
+                 error (exit 2, no file written).
 
 Output is one JSON object whose `status` is `ok`/`mismatch`/`unresolved` (branch-sync), `ok`
-(loop-setup, views-remove) or `ok`/`branch-mismatch`/`branch-unestablished` (entry-close), and `error` when any
-subcommand stops; shadow-open prints nothing on success, `prior` prints its record with no `status`
+(loop-setup, views-remove), `ok`/`branch-mismatch`/`branch-unestablished` (entry-close) or
+`unchanged`/`changed`/`not-live` (live-check), and `error` when any subcommand stops (entry-close's
+live stop emits step `live-check` without `Stop`); shadow-open prints nothing on success, `prior` prints its record with no `status`
 and only its own usage error carries one, and argparse's own usage error or a crash prints none.
 An error raised through `Stop` carries a `step` in LOOP_STOP_STEPS, and the one pre-main
 deployment-broken arm below (a failed sibling import) emits `step` `sibling-import` without `Stop`. Exit codes: 0 ok, 1 error,
@@ -607,12 +621,13 @@ def _restore_content(trees, before_recs, problem, root):
                      listed(stuck, dirtied), dirtied)
 
 
-def _restore(tag, iteration, root):
+def _restore(tag, iteration, root, live=False):
     """Restores each tracked path the engine changed since entry-open: through the content
     record when it is usable (`_restore_content`), else from the status snapshot alone — each
     path `_engine_records` finds reset to HEAD (overwriting what the engine left there, an
     untracked file at a staged deletion's or rename's original path included), a path the index
-    added unstaged, its file kept. A path absent from HEAD is never deleted."""
+    added unstaged, its file kept. A path absent from HEAD is never deleted. A `live` entry
+    restores nothing and returns once the snapshot is read, with `dirtied` computed."""
     base = Path('.prflow/tmp/review') / f'dt-{tag}-{iteration}'
     oid_file, before = Path(f'{base}-oid.txt'), Path(f'{base}-before')
     try:
@@ -645,6 +660,9 @@ def _restore(tag, iteration, root):
         problem = f'entry-open snapshot unreadable ({exc.strerror or exc})'
     except ValueError as exc:
         problem = f'entry-open snapshot malformed ({exc})'
+    if live:
+        return _Restored('ok', '; '.join(filter(None, ['live source view: nothing restored', problem])),
+                         [], _dirtied(before_recs, after_recs))
     trees, cause = _content_record(Path(f'{base}-content.txt'), root)
     if trees is not None:
         return _restore_content(trees, before_recs, problem, root)
@@ -815,8 +833,8 @@ def _merge_shadow(src, dst, shown, partial=True):
 
 
 def _migrate_shadow(run_root):
-    """Merge `<run_root>-shadow`, minus its source view folders, into
-    `run_root`; return the sibling's plain path, holding only those views for the caller to
+    """Merge `<run_root>-shadow`, minus its source view folders and `_LIVE_FILES`, into
+    `run_root`; return the sibling's plain path, holding only those for the caller to
     delete in place, or None when it is absent."""
     plain = Path(str(run_root) + '-shadow')
     try:
@@ -824,7 +842,8 @@ def _migrate_shadow(run_root):
         if not (shadow.exists() or shadow.is_symlink()):
             return None
         linked = shadow.is_symlink()
-        children = [] if linked else [c for c in shadow.iterdir() if not _is_view_dir_name(c.name)]
+        children = [] if linked else [c for c in shadow.iterdir()
+                                      if not _is_view_dir_name(c.name) and c.name not in _LIVE_FILES]
     except OSError as exc:
         raise _run_dir_stop('migrate shadow path', plain, exc) from exc
     if linked:
@@ -889,6 +908,144 @@ def _usage(step, reason):
     """A usage refusal: one error line, exit 2 (the caller's can't-serve arm)."""
     _emit({'status': 'error', 'step': step, 'reason': reason})
     return 2
+
+
+MODE_FILE, LIVE_CHECK_FILE = 'source-view-mode.txt', 'live-check.json'
+_LIVE_FILES = (MODE_FILE, LIVE_CHECK_FILE)
+_SHOWN_CHANGES = 20
+
+
+def _source_view_mode(folder):
+    """(`live`|`copy`|`absent`|`unexamined`, why) from `folder`'s MODE_FILE, which alone decides
+    whether its entry is live: present and holding anything but `copy` (whitespace ignored), an
+    empty or unreadable file included. `unexamined` is a folder that does not exist or cannot be
+    examined. Never raises."""
+    try:
+        fs = _reio._fs_path(folder)
+        if not fs.is_dir():
+            return 'unexamined', 'is not an existing folder'
+        mode_path = fs / MODE_FILE
+        try:
+            mode_path.lstat()
+        except FileNotFoundError:
+            return 'absent', f'{MODE_FILE} is absent'
+    except OSError as exc:
+        return 'unexamined', f'cannot be examined ({exc.strerror or type(exc).__name__})'
+    try:
+        # Read as review-dirty-tree.sh engine-setup reads it: ASCII whitespace trimmed, a NUL kept.
+        text = mode_path.read_bytes().decode('utf-8', 'replace').strip(' \t\n\v\f\r')
+    except OSError as exc:
+        return 'live', f'{MODE_FILE} is unreadable ({exc.strerror or type(exc).__name__})'
+    if text == 'copy':
+        return 'copy', f'{MODE_FILE} says copy'
+    return 'live', f'{MODE_FILE} says {text[:40]!r}'
+
+
+def _object(value, *keys):
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def _live_check(run_dir, root):
+    """(`unchanged`|`changed`, detail): unchanged only when HEAD is the setup record's
+    `head_sha` and every file the head inventory serves from the checkout (`read_path` equal to
+    `path`) still holds its committed bytes (`checkout_changes`). A check that cannot run is a
+    change."""
+    fs = _reio._fs_path(run_dir)
+    setup, why = _json_object(fs / 'engine-setup.json')
+    if setup is None:
+        return 'changed', f'the live check could not run: engine-setup.json is {why}'
+    head_sha = setup.get('head_sha')
+    if not (isinstance(head_sha, str) and _OID_RE.fullmatch(head_sha.lower())):
+        return 'changed', f'the live check could not run: engine-setup.json head_sha {head_sha!r} is not a commit ID'
+    proc = _git(['rev-parse', '--verify', '-q', 'HEAD'], root)
+    head = proc.stdout.decode('utf-8', 'replace').strip()
+    if proc.returncode != 0 or not head:
+        return 'changed', f'the live check could not run: git rev-parse HEAD failed ({_git_failure(proc)})'
+    if head.lower() != head_sha.lower():
+        return 'changed', f'HEAD moved since setup: {head_sha} -> {head}'
+    inventory = _object(setup, 'views', 'head', 'inventory')
+    if not (isinstance(inventory, str) and inventory):
+        return 'changed', 'the live check could not run: engine-setup.json has no views.head.inventory path'
+    record, why = _json_object(Path(root) / inventory)
+    entries = _object(record, 'entries')
+    if not isinstance(entries, list):
+        return 'changed', (f'the live check could not run: the head inventory {_shown(inventory)} is '
+                           f'{why or "missing its entries list"}')
+    files = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return 'changed', 'the live check could not run: the head inventory holds an entry that is not an object'
+        kind = entry.get('kind')
+        if kind not in _reio.INVENTORY_KINDS:
+            return 'changed', (f'the live check could not run: the head inventory has an entry of unknown '
+                               f'kind {_shown(str(kind))!r}')
+        if kind not in ('blob', 'lfs-pointer'):
+            continue
+        path, read, size, oid = (entry.get(k) for k in ('path', 'read_path', 'size', 'sha'))
+        if not (isinstance(path, str) and isinstance(read, str) and type(size) is int and size >= 0
+                and isinstance(oid, str) and _OID_RE.fullmatch(oid.lower())):
+            return 'changed', (f'the live check could not run: the head inventory has a {kind} entry '
+                               f'{_shown(str(path))!r} with no usable read_path, size or sha')
+        if read == path:
+            files[path] = (size, oid)
+    try:
+        changes = _reio.checkout_changes(root, files)
+    except ValueError as exc:
+        return 'changed', f'the live check could not run: {exc}'
+    if not changes:
+        return 'unchanged', f'all {len(files)} files served from the checkout hold their committed bytes'
+    names = sorted(changes)
+    shown = ', '.join(f'{_shown(p)} ({changes[p]})' for p in names[:_SHOWN_CHANGES])
+    more = f' and {len(names) - _SHOWN_CHANGES} more, {len(names)} in total' if len(names) > _SHOWN_CHANGES else ''
+    return 'changed', f'files served from the checkout changed since setup: {shown}{more}'
+
+
+def _settle_live(run_dir, root):
+    """{status, detail} for live run folder `run_dir`. A change LIVE_CHECK_FILE records is kept;
+    one present but unreadable, unparseable or with no `changed`/`unchanged` status is a change;
+    otherwise `_live_check` runs. Every result but a kept one is written there, and one that
+    cannot be written is `changed`."""
+    path = _reio._fs_path(run_dir) / LIVE_CHECK_FILE
+    recorded, why = _json_object(path)
+    status = _object(recorded, 'status')
+    if status == 'changed':
+        detail = recorded.get('detail')
+        if not isinstance(detail, str):
+            detail = '' if detail is None else json.dumps(detail)
+        if not detail.strip():
+            detail = f'{LIVE_CHECK_FILE} records a change with no detail'
+        return {'status': 'changed', 'detail': detail.encode('utf-8', 'backslashreplace').decode('utf-8')}
+    if status == 'unchanged' or why == 'missing':
+        try:
+            status, detail = _live_check(run_dir, os.getcwd() if root is None else root)
+        except (OSError, ValueError) as exc:  # a UnicodeError from an odd inventory text included
+            status, detail = 'changed', f'the live check could not run: {exc}'
+    else:
+        status, detail = 'changed', (f'{LIVE_CHECK_FILE} is {why}' if why else
+                                     f'{LIVE_CHECK_FILE} has no status of changed or unchanged')
+    result = {'status': status, 'detail': detail.encode('utf-8', 'backslashreplace').decode('utf-8')}
+    try:
+        _reio._write_atomic(path, json.dumps(result) + '\n')
+    except EngineStop as stop:
+        result = {'status': 'changed', 'detail': f'{detail}; the result could not be written: {stop.reason}'}
+    return result
+
+
+def cmd_live_check(argv):
+    """`live-check --run-dir DIR`, parsed by hand like `views-remove` but taking a folder with no
+    engine-setup.json: prints {status: unchanged|changed|not-live, detail}, exit 0."""
+    if len(argv) != 2 or argv[0] != '--run-dir' or not argv[1]:
+        return _usage('arguments', 'usage: live-check --run-dir DIR')
+    if '<' in argv[1] or '>' in argv[1]:
+        return _usage('arguments', 'an operand carries an unsubstituted <placeholder>')
+    run_dir = Path(argv[1])
+    mode, why = _source_view_mode(run_dir)
+    if mode == 'unexamined':
+        return _usage('arguments', f'run directory {_shown(argv[1])!r} {why}')
+    _emit(_settle_live(run_dir, None) if mode == 'live' else {'status': 'not-live', 'detail': why})
+    return 0
 
 
 ALWAYS_ON = ('prflow:code-reviewer', 'prflow:silent-failure-hunter', 'prflow:comment-analyzer',
@@ -1107,6 +1264,19 @@ def cmd_entry_close(args):
         return _usage('run-root', f'run root {args.run_root!r} is not a directory')
     n = int(args.iteration)
     cwd = os.getcwd()
+    own = run_root if args.entry == 'step1' else Path(str(run_root) + '-shadow')
+    live = _source_view_mode(own)[0] == 'live'
+    if live:
+        settled = _settle_live(own, cwd)
+        if settled['status'] != 'unchanged':
+            result = {'status': 'error', 'step': 'live-check',
+                      'reason': 'the live pass cannot be shown to have read the reviewed commit; '
+                                'nothing was restored, merged or graded',
+                      'entry': args.entry, 'iteration': n, 'dirty_check': 'unestablished',
+                      'dirty_detail': _shown(settled['detail']), 'restored': []}
+            result.update(_remove_views(own))
+            _emit(result)
+            return 1
     proc = _git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd)
     branch = proc.stdout.decode('utf-8', 'replace').strip() if proc.returncode == 0 else ''
     if not branch:
@@ -1115,7 +1285,7 @@ def cmd_entry_close(args):
     if branch != args.branch:
         _emit({'status': 'branch-mismatch', 'branch': branch, 'expected': args.branch})
         return 0
-    reset = _restore(_ENTRY_TAGS[args.entry], n, cwd)
+    reset = _restore(_ENTRY_TAGS[args.entry], n, cwd, live)
     result = {'status': 'ok', 'entry': args.entry, 'iteration': n, 'branch': branch,
               'dirty_check': reset.check, 'dirty_detail': _shown(reset.detail),
               'restored': [_shown(p) for p in reset.restored],
@@ -1182,6 +1352,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ['views-remove']:
         return cmd_views_remove(argv[1:])
+    if argv[:1] == ['live-check']:
+        return cmd_live_check(argv[1:])
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

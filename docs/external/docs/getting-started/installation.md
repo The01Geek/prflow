@@ -28,6 +28,13 @@ The plugin is named `prflow`. Its marketplace keeps the name `devflow-marketplac
 
         Expected result: Claude Code reports `prflow@devflow-marketplace` as installed.
       </Step>
+      <Step title="Turn On Auto-Update">
+        Claude Code leaves auto-update off by default for third-party marketplaces. In Claude Code, run `/plugin`, open the **Marketplaces** tab and select `devflow-marketplace` to check auto-update and turn it on.
+
+        The `DISABLE_UPDATES`, `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` environment variable turns plugin auto-update off and hides that toggle, unless `FORCE_AUTOUPDATE_PLUGINS=1` is set.
+
+        An open session keeps the version it loaded. Run `/reload-plugins` or restart Claude Code to load an update.
+      </Step>
       <Step title="Confirm the Skills Are Loaded">
         Start a new Claude Code session, then enter `/prflow:`. The completion menu should include skills such as `/prflow:init` and `/prflow:implement`.
       </Step>

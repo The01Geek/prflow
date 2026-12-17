@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 # review-dirty-tree.sh SUBCOMMAND … — the review engine's dirty-tree backstop
 # (issue #2082). Owns the whole snapshot/authenticate/compare/restore loop: Phase 0.2's
-# engine-setup takes the snapshot before the engine dispatches any agent and the
+# engine-setup takes the snapshot (none in a live run) before the engine dispatches any agent and the
 # Phase 3.2 fence runs the compare, so the window covers the agents dispatched between
 # the two and none dispatched later (Phase 4.1's re-verification).
 #
@@ -38,12 +38,13 @@
 #     failed snapshot). It also writes the fixed repo-local disabled sentinel
 #     (.prflow/tmp/review-dirty-tree-disabled) WHEN the scratch dir is writable — the sole
 #     exception is a failure to create .prflow/tmp itself, where no sentinel is possible;
-#     compare-and-restore then still fails closed via its missing-before-snapshot arm.
+#     compare-and-restore given `unavailable` then restores nothing.
 #   compare-and-restore OID [BEFORE AFTER DISABLED]
 #     Compare the after-snapshot against the before-snapshot authenticated to OID and
 #     restore only the snapshot-delta paths (a path under .prflow/tmp is never restored, and a
 #     ??->staged transition is in-scope dirt, not already-dirty). Short-circuits on the disabled
-#     sentinel, emitting a DISABLED/SKIPPED breadcrumb.
+#     sentinel, emitting a DISABLED/SKIPPED breadcrumb, and otherwise on the OID `unavailable`,
+#     printing one line that no restore snapshot is available.
 #     Emits the same `::warning::` breadcrumbs the inline fence did. Exit 0.
 #   engine-setup ARGS… / engine-brief ARGS… / engine-return ARGS…
 #     The review engine's one-call setup, review brief and return-file assembly, hosted here because this head is granted on every
@@ -51,7 +52,12 @@
 #     reads `.base_branch` through config-get.sh and, without --run-id, mints the run key through
 #     compose-run-key.sh (the same seams loop-setup uses), then takes the `snapshot` LAST — after
 #     the diff cache and views are published, before the engine dispatches any child — and its
-#     object ID reaches stdout only. Exit: the sibling's (0 ok/empty, 1 stop, 2 usage).
+#     object ID reaches stdout only. A live run (the run folder's source-view-mode.txt marks it
+#     live; review-loop-io.py `_source_view_mode`) takes no snapshot, removes an earlier run's
+#     before-snapshot and disabled sentinel (writing the sentinel when that snapshot cannot be
+#     removed), and prints `snapshot_oid: "unavailable"`; when neither the removal nor the
+#     sentinel write succeeds it stops itself (status error, step filesystem, exit 1). Exit
+#     otherwise: the sibling's (0 ok/empty, 1 stop, 2 usage).
 #   loop-setup [--pr N] / branch-sync --pr N
 #     The review-and-fix loop's one-call setup and PR-head branch-sync (issue #894), hosted
 #     here for the same granted-head reason; the work lives in the sibling review-loop-io.py.
@@ -69,7 +75,8 @@
 #     and outputs — DIR/diff.patch, every DIR/batch-*.patch, iteration N's
 #     checklist-iter-N.json / checklist-iter-N.items / verification-iter-N.json, DIR/verdicts/iter-N/, every
 #     DIR/p3-*.md, DIR/phase-log, DIR/verdict-body.md, DIR/verdict-draft.md,
-#     DIR/review-wp-draft.md and the entry's DIR/engine-return-<entry>-iter-N.json — so
+#     DIR/review-wp-draft.md and the entry's DIR/engine-return-<entry>-iter-N.json, and on a
+#     step1 entry DIR/source-view-mode.txt and DIR/live-check.json — so
 #     the entry's Phase 0.2 rebuilds the diff at HEAD and
 #     entry-close grades only what this entry wrote; then takes the `snapshot` to
 #     .prflow/tmp/review/dt-<s1|shadow>-N-{before,after,disabled}, writes the object ID to
@@ -78,14 +85,15 @@
 #     cause then in dt-<s1|shadow>-N-content-err.txt) and HEAD to …-head.txt, and on a step1
 #     entry at N >= 2 runs review-loop-io.py `prior`. Line: {status:"ok", entry, iteration,
 #     cache_deleted:[…], snapshot:"taken"|"disabled", oid, oid_file, prior:{…}|null}.
-#     entry-close is the sibling review-loop-io.py `entry-close` (branch guard, the restore of
+#     entry-close is the sibling review-loop-io.py `entry-close` (the live stop, branch guard, the restore of
 #     tracked files the engine changed, shadow migration from DIR-shadow into DIR, the source-view
 #     deletion views-remove runs, the retained evidence copies, the engine return's grade and the
 #     entry's evidence grade).
 #     Errors print {status:"error", step, reason}: `arguments`/`run-root` exit 2;
 #     `cache` (a survivor after deletion), `content` (a content record it can neither replace
-#     nor clear), `head` (HEAD not recorded), `run-dir` (shadow removal/migration failed) and
-#     `repo-root` (git or the environment unavailable) exit 1. Migration errors retain the restoration fields; an unestablished dirty check
+#     nor clear), `head` (HEAD not recorded), `run-dir` (shadow removal/migration failed),
+#     `live-check` (entry-close's live stop) and `repo-root` (git or the environment
+#     unavailable) exit 1. Migration errors retain the restoration fields; an unestablished dirty check
 #     still requires the loop to stop. Without `--contract 3` both arms
 #     refuse (exit 2).
 #   views-remove --run-dir DIR
@@ -93,6 +101,9 @@
 #     following a link and prints {status:"ok"}, with views_left
 #     naming each path left when there is one (exit 0); a refused --run-dir prints a status error
 #     line and exits 2.
+#   live-check --run-dir DIR
+#     The sibling review-loop-io.py `live-check`: one JSON line with status unchanged, changed
+#     or not-live (exit 0); a refused operand exits 2.
 #
 # Portability: bash 3.2 / BSD userland, no GNU-only flags (indexed-array linear scan,
 # never `declare -A`; NUL-safe `read -r -d ''`).
@@ -151,10 +162,13 @@ cmd_compare_and_restore() {
     return 0
   fi
   if [ -f "$DISABLED_SENTINEL" ]; then
-    # before-snapshot failed in snapshot (already surfaced there); backstop disabled this dispatch.
+    # snapshot or a live engine-setup disabled the backstop and already said why.
     # Emit an explicit breadcrumb (issue #513): a parent that gates on skip/disabled output cannot
     # tell this DISABLED short-circuit from a silent successful compare without one.
-    echo "::warning::devflow review: the dirty-tree backstop was DISABLED for this dispatch (before-snapshot could not be taken); dirty-tree comparison SKIPPED — nothing auto-restored" >&2
+    echo "::warning::devflow review: the dirty-tree backstop was DISABLED for this dispatch (no usable before-snapshot; setup warned why); dirty-tree comparison SKIPPED — nothing auto-restored" >&2
+  elif [ "$OID" = unavailable ]; then
+    # The review skill files any line saying `modified the working tree` against its agents.
+    echo "::notice::devflow review: no restore snapshot is available for this dispatch; nothing was restored" >&2
   elif [ ! -f "$SNAP_BEFORE" ] ||
        [ -L "$SNAP_BEFORE" ]; then
     echo "::warning::devflow review: the before-dispatch snapshot is missing or no longer a regular non-symlink file; dirty-tree verification SKIPPED this dispatch — possible scratch tampering, nothing auto-restored" >&2
@@ -314,7 +328,37 @@ cmd_engine_setup() {
       return "$rc"
       ;;
   esac
-  oid="$(cmd_snapshot)"
+  # The run folder's mode file alone decides a live run (review-loop-io.py `_source_view_mode`):
+  # present and anything but `copy`, whitespace ignored, an unreadable one included. On Windows
+  # the record path can hold backslashes.
+  local mode_file mode="" ws=$' \t\n\v\f\r'
+  mode_file="${record#record:}"
+  mode_file="${mode_file%[/\\]*}/source-view-mode.txt"
+  if [ -e "$mode_file" ] || [ -L "$mode_file" ]; then
+    # read stops at a NUL and succeeds only when it found one: such a file is not just `copy`.
+    if IFS= read -r -d '' mode 2>/dev/null < "$mode_file"; then mode=live; fi
+    # ASCII whitespace only, as the Python reader strips: [:space:] follows the locale.
+    mode="${mode#"${mode%%[!$ws]*}"}"
+    mode="${mode%"${mode##*[!$ws]}"}"
+    [ "$mode" = copy ] || mode=live
+  fi
+  if [ "$mode" = live ]; then
+    # A live run reads the checkout itself: an earlier run's snapshot left here would let
+    # compare-and-restore revert the developer's edits, so none may stay usable.
+    rm -f "$SNAP_BEFORE" "$DISABLED_SENTINEL" 2>/dev/null
+    if [ -e "$SNAP_BEFORE" ] || [ -L "$SNAP_BEFORE" ]; then
+      if ! { printf '%s\n' disabled > "$DISABLED_SENTINEL"; } 2>/dev/null; then
+        emit_json status=error step=filesystem "reason=live run: could not remove the earlier before-snapshot ${SNAP_BEFORE} or write the disabled marker ${DISABLED_SENTINEL}, so a restore could still use that snapshot"
+        return 1
+      fi
+      echo "::warning::devflow review: could not remove an earlier run's before-snapshot ${SNAP_BEFORE}; dirty-tree backstop DISABLED so no restore can use it" >&2
+    elif [ -e "$DISABLED_SENTINEL" ] || [ -L "$DISABLED_SENTINEL" ]; then
+      echo "::warning::devflow review: could not remove an earlier run's disabled marker ${DISABLED_SENTINEL}" >&2
+    fi
+    oid=""
+  else
+    oid="$(cmd_snapshot)"
+  fi
   python3 "$ENGINE_IO" setup-emit --record "${record#record:}" --snapshot-oid "$oid"
 }
 
@@ -451,9 +495,12 @@ record_entry_content() {
 
 cmd_entry_open() {
   parse_entry_args "$@" || return $?
-  local f deleted="" survivor="" oid snapshot nl=$'\n' r="$ENTRY_RUN_ROOT" n="$ENTRY_ITER"
+  local f deleted="" survivor="" oid snapshot nl=$'\n' r="$ENTRY_RUN_ROOT" n="$ENTRY_ITER" live=()
   if [ "$ENTRY_KIND" = shadow ]; then
     python3 "$LOOP_IO" shadow-open --run-root "$r" || return $?
+  else
+    # Only a step1 entry: the run folder's copies are the primary pass's while a shadow runs.
+    live=("$r/source-view-mode.txt" "$r/live-check.json")
   fi
   # Freshness: the entry's Phase 0.2 rebuilds the diff at HEAD, and the entry's own checklist,
   # item files, verification, verifier files, Phase 3 blocks, phase-log records, report drafts,
@@ -463,11 +510,11 @@ cmd_entry_open() {
   for f in "$r/diff.patch" "$r"/batch-*.patch "$r/checklist-iter-$n.json" "$r/checklist-iter-$n.items" \
            "$r/verification-iter-$n.json" "$r/verdicts/iter-$n" "$r"/p3-*.md "$r/phase-log" \
            "$r/verdict-body.md" "$r/verdict-draft.md" "$r/review-wp-draft.md" \
-           "$r/engine-return-$ENTRY_KIND-iter-$n.json"; do
-    [ -e "$f" ] || continue
+           "$r/engine-return-$ENTRY_KIND-iter-$n.json" ${live[@]+"${live[@]}"}; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
     rm -rf "$f"
     deleted="${deleted}${deleted:+$nl}${f#"$r"/}"
-    [ -e "$f" ] && survivor="${f#"$r"/}"
+    { [ -e "$f" ] || [ -L "$f" ]; } && survivor="${f#"$r"/}"
   done
   if [ -n "$survivor" ]; then
     entry_error cache "cache file '${survivor}' survived deletion" 1
@@ -564,12 +611,11 @@ main() {
       shift
       python3 "$LOOP_IO" entry-close "$@"
       ;;
-    views-remove)
-      shift
-      python3 "$LOOP_IO" views-remove "$@"
+    views-remove|live-check)
+      python3 "$LOOP_IO" "$@"
       ;;
     *)
-      echo "review-dirty-tree.sh: unknown subcommand '$1' (expected: snapshot | compare-and-restore | engine-setup | engine-brief | engine-return | loop-setup | branch-sync | entry-open | entry-close | views-remove)" >&2
+      echo "review-dirty-tree.sh: unknown subcommand '$1' (expected: snapshot | compare-and-restore | engine-setup | engine-brief | engine-return | loop-setup | branch-sync | entry-open | entry-close | views-remove | live-check)" >&2
       return 2
       ;;
   esac

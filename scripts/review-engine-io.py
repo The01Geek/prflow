@@ -118,6 +118,7 @@ import os
 import re
 import reprlib
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -252,14 +253,15 @@ class Stop(Exception):
         self.warnings = []
 
 
-def _git(args, cwd, stdout=subprocess.PIPE):
+def _git(args, cwd, stdout=subprocess.PIPE, data=None):
     # Neutralize the two consumer settings that drop the a/ b/ boundary the logs filter
     # anchors on; without this the filter is silently inert under either.
     # GIT_TERMINAL_PROMPT=0: a fetch that wants credentials fails instead of waiting on a prompt.
+    feed = {'stdin': subprocess.DEVNULL} if data is None else {'input': data}
     return subprocess.run(
         ['git', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', *args],
-        cwd=cwd, stdout=stdout, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, check=False,
-        env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        cwd=cwd, stdout=stdout, stderr=subprocess.PIPE, check=False,
+        env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, **feed)
 
 
 def _err(proc):
@@ -1925,6 +1927,75 @@ def is_view_dir_name(name):
     an earlier version's `view-<revision>` and `view-<revision>.tmp`; review-loop-io.py removes
     and skips exactly these."""
     return _VIEW_DIR_RE.fullmatch(name) is not None
+
+
+CONVERTING_ATTRS = ('filter', 'ident', 'working-tree-encoding')
+# Every `kind` a view inventory entry can carry (`_materialize_view` writes them).
+INVENTORY_KINDS = ('blob', 'lfs-pointer', 'symlink', 'submodule', 'path-too-long', 'deleted')
+
+
+def _git_records(argv, root, data=None):
+    """The NUL-terminated stdout records of a `-z` git command, empty ones kept; ValueError
+    naming it when it cannot start or fails."""
+    name = next(a for a in argv if not a.startswith('-'))
+    try:
+        proc = _git(argv, root, data=data)
+    except OSError as exc:
+        raise ValueError(f'git {name} could not start: {exc}') from exc
+    if proc.returncode != 0:
+        raise ValueError(f'git {name} failed ({_err(proc)})')
+    return [raw.decode('utf-8', 'surrogateescape') for raw in proc.stdout.split(b'\0')[:-1]]
+
+
+def _file_change(root, path, size, oid, compare):
+    """Why the checkout file at `path` no longer holds blob `oid` of `size` bytes, or None. Only
+    a `compare` file has its raw bytes hashed; one failing read affects no other file."""
+    full = os.path.join(root, path)
+    if os.name == 'nt':
+        full = _extended_path(os.path.abspath(full))
+    try:
+        st = os.lstat(full)
+        if not stat.S_ISREG(st.st_mode):
+            return 'not a regular file'
+        if st.st_size != size:
+            return f'size {st.st_size}, blob size {size}'
+        if not compare:
+            return None
+        digest = hashlib.new('sha256' if len(oid) == 64 else 'sha1', b'blob %d\0' % size)
+        with open(full, 'rb') as fh:
+            for chunk in iter(lambda: fh.read(CATFILE_CHUNK), b''):
+                digest.update(chunk)
+    except FileNotFoundError:
+        return 'missing'
+    except OSError as exc:
+        return f'unreadable ({exc.strerror or type(exc).__name__})'
+    return None if digest.hexdigest() == oid.lower() else 'bytes differ from the blob'
+
+
+def checkout_changes(root, files):
+    """{path: cause} for each of `files` ({path: (size, blob id)}) whose checkout file no longer
+    holds its committed bytes: not a regular file, a size other than the blob's, or, for a
+    same-size file showing a sign (a `CONVERTING_ATTRS` attribute, a `git status` change, an
+    assume-unchanged or skip-worktree index flag), raw bytes whose blob ID differs. Raises
+    ValueError when a git command it needs fails."""
+    signs = {rec[3:] for rec in _git_records(
+        ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=no',
+         '--ignore-submodules=all', '--no-renames'], root)}
+    signs.update(rec[2:] for rec in _git_records(['ls-files', '-v', '-z'], root)
+                 if rec[:1].islower() or rec[:1] == 'S')
+    if files:
+        attrs = _git_records(['check-attr', '-z', '--stdin', *CONVERTING_ATTRS], root,
+                             data=b''.join(p.encode('utf-8', 'surrogateescape') + b'\0' for p in files))
+        if len(attrs) % 3:
+            raise ValueError(f'git check-attr printed {len(attrs)} fields, not path/attribute/value triples')
+        signs.update(attrs[i] for i in range(0, len(attrs) - 2, 3)
+                     if attrs[i + 2] not in ('unspecified', 'unset'))
+    changes = {}
+    for path, (size, oid) in files.items():
+        cause = _file_change(root, path, size, oid, path in signs)
+        if cause:
+            changes[path] = cause
+    return changes
 
 
 def _remove_created(stop, folders):
