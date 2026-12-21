@@ -16,16 +16,20 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                    (`batches`: `k`,
                    `first`/`last` into `files`, `slice` path; a slice that cannot be
                    written or re-counts wrong is `unavailable` with a warning, never a
-                   stop), materialize both source views (`views`), resolve the PR fields
+                   stop), choose the source-view mode and write it to
+                   `source-view-mode.txt`, materialize both source views (`views`),
+                   resolve the PR fields
                    and the related issue, resolve `dependency_sources` (below), and
                    persist `engine-setup.json` in the run
                    directory, then `engine-timing-<token>.json` (each view's step seconds,
-                   file count and bytes, and the build identity; a failed write is a stderr
+                   file count and bytes, the build identity and, in live mode, each side's
+                   `from_checkout` and `stored` file counts and `live`, the seconds of
+                   LIVE_TIMING_STEPS; a failed write is a stderr
                    line). Prints `record:<path>` on success; on `empty` or a stop,
                    the result JSON. Modes:
                      pr             the PR's own diff from `gh pr diff` and its fields from
-                                    `gh pr view` (standalone review; no checkout of the
-                                    PR head; a head or base commit missing locally is
+                                    `gh pr view` (standalone review; copy mode needs no
+                                    checkout of the PR head; a head or base commit missing locally is
                                     fetched once); when the last line of gh's stderr
                                     holds `too_large`, the local diff
                                     `<baseRefOid>...<headRefOid>` instead, with a warning,
@@ -37,8 +41,21 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                                     the PR's `baseRefOid`, stands in when that branch
                                     is gone from origin;
                      current-branch `git diff origin/<configured base>...HEAD`.
+                   `source_view` is the mode used. In `copy` mode each view folder holds
+                   every file of its commit it can store. In `live` mode agents read the
+                   checkout: the head folder holds the files `checkout_changes` finds
+                   different from their blobs, the base
+                   folder only base files head does not serve, `views.head.dir` is `.`, each
+                   view names its `inventory`, whose readable entries give the `read_path` to
+                   open, and `copied_changed` holds the `total` and the first
+                   COPIED_CHANGED_CAP `files` the change touches that the head folder stores.
+                   `--source-view` `live` uses live mode or stops (step `source-view`) on a
+                   condition `_live_plan` refuses; `config` takes the mode from
+                   `prflow_review.source_view` in the base commit's `.prflow/config.json`
+                   (`_choose_source_view` owns its copy-mode warnings and the record's
+                   `notice`); `copy`, or no argument, reads no config value and checks nothing.
                    `dependency_sources` lists, as absolute real paths in pattern order, the
-                   existing directories the base view's `.prflow/config.json` names under
+                   existing directories the base commit's `.prflow/config.json` names under
                    `prflow_review.dependency_sources` (the comma-separated parts
                    config-get.sh prints, each a non-recursive glob; a relative one against
                    the repository root), dropping any directory the head or base view
@@ -56,7 +73,8 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                    (the GitHub Actions bot after `normalize_login`, or match-deferrals.py's
                    `author_trust`), `untrusted` or `lookup-failed: <reason>`.
     brief          write the entry's review brief (`brief.md`, or
-                   `brief-<entry-kind>-iter-<N>.md`): SHAs, views, diff path, acceptance
+                   `brief-<entry-kind>-iter-<N>.md`): SHAs, views, diff path, in live mode
+                   both inventories, the reading rules and `copied_changed`, acceptance
                    criteria (`criteria.json`), issue context, PR description (withheld from a
                    `shadow` entry), the rejection lines `normalize-verdicts.py prepare`
                    counts with their reading rule (every entry kind, only when a line
@@ -110,11 +128,14 @@ caller off the cloud tier retries through its own anchored copy).
 """
 
 import argparse
+import contextlib
 import errno
 import glob
 import hashlib
+import io
 import json
 import os
+import posixpath
 import re
 import reprlib
 import secrets
@@ -123,12 +144,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
+from typing import NamedTuple
 
 # A test loader using importlib.util.spec_from_file_location does not put scripts/ on
 # sys.path, so the sibling import below would fail without this.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tree_removal import _extended_path, describe, remove_tree
+from tree_removal import _extended_path, _present, describe, remove_tree
 
 # The gh binary, resolved as workpad.py resolves it; fresh_gh_env keeps a native-Windows
 # call on the refreshed token (optional for a standalone deployment, as in workpad.py).
@@ -188,6 +211,23 @@ BRIEF_ISSUE_FILE = (
 # criteria: no surface was examined, or the workpad read failed.
 BRIEF_UNREAD_SOURCES = ('resolver-unavailable', 'workpad-read-failed')
 ISSUE_CONTEXT_LINES = 200
+# The run folder's file naming the source-view mode setup used, and --source-view's values.
+MODE_FILE = 'source-view-mode.txt'
+SOURCE_VIEW_ARGS = ('live', 'copy', 'config')
+COPIED_CHANGED_CAP = 50
+BRIEF_LIVE = (
+    ('This review runs in live mode. Review agents read the checkout itself and the two view folders, each the '
+     'folder its inventory is in.'), '',
+    ('- Open a file at the `read_path` its inventory entry gives, relative to the repository root: the head '
+     'inventory for head state, the base inventory for base state. An entry without `read_path` cannot be read.'),
+    ('- With a shell, search with `git grep` at the head or base commit; the `<commit>:` prefix of a hit is not '
+     'part of its path.'),
+    ('- Without a shell, search the checkout and both view folders. Count a hit for head or base state only when '
+     "its file is, ignoring letter case, the `read_path` of an entry in that side's inventory. A search without a "
+     'shell that finds nothing does not show that the text occurs nowhere else.'),
+    ('- Decide whether a file exists from the inventories, never from a search or folder listing that found '
+     'nothing.'),
+    '- Change nothing in the checkout.')
 ENTRY_KINDS = ('standalone', 'primary', 'shadow')
 RETURN_LISTS = ('phase3_findings', 'phase3_dispatched', 'expected_reviewers',
                 'plan_eligible', 'plan_exclusions', 'phase3_failed_agents')
@@ -236,7 +276,7 @@ STOP_STEPS = frozenset((
     'arguments', 'run-key', 'repo-root', 'slug', 'base-resolution', 'pin-base', 'head', 'producer',
     'raw-candidate', 'filter', 'published-count', 'numstat', 'file-table', 'pr-view',
     'filesystem', 'setup-record', 'authored-part', 'report-file', 'checklist',
-    'brief-input',
+    'brief-input', 'source-view',
     # issue #851 source-view producer stops
     'view-commit', 'view-lstree', 'view-catfile', 'view-path', 'view-write'))
 
@@ -1014,9 +1054,8 @@ def _dependency_patterns(config_file, root, warnings):
     return patterns
 
 
-def _tracked_dirs(view_dir):
-    """Every path the view's commit tracks and every directory above one, repository-relative and casefolded."""
-    path = view_dir / 'inventory.json'
+def _tracked_dirs(path):
+    """Every path the inventory at `path` tracks and every directory above one, repository-relative and casefolded."""
     entries = _load_object(path, 'setup-record').get('entries')
     if not isinstance(entries, list):
         raise Stop('setup-record', f'{path}: entries is not a list')
@@ -1028,22 +1067,37 @@ def _tracked_dirs(view_dir):
     return dirs
 
 
-def _dependency_sources(root, views, warnings):
-    """The kept dependency directories (module docstring, `dependency_sources`)."""
+def _dependency_sources(root, views, warnings, base_entries=None):
+    """The kept dependency directories (module docstring, `dependency_sources`). `base_entries` is a
+    live base inventory's entries, which say where the base config is read; without them it is read
+    from the base view folder."""
     base_dir = root / views['base']['dir']
-    config_file = base_dir / '.prflow' / 'config.json'
+    inventories = {side: root / (view.get('inventory') or f"{view['dir']}/inventory.json")
+                   for side, view in views.items()}
     try:
-        if not config_file.is_file():
-            # A tracked symlink, submodule or unstorable entry, at the config or at `.prflow`, is
-            # listed in the inventory, never written.
-            tracked = _tracked_dirs(base_dir)
-            if '.prflow/config.json' in tracked or ('.prflow' in tracked and not (base_dir / '.prflow').is_dir()):
+        if base_entries is None:
+            config_file = base_dir / '.prflow' / 'config.json'
+            found, unstored = config_file.is_file(), False
+            if not found:
+                # A tracked symlink, submodule or unstorable entry, at the config or at `.prflow`, is
+                # listed in the inventory, never written.
+                tracked = _tracked_dirs(inventories['base'])
+                unstored = '.prflow/config.json' in tracked or (
+                    '.prflow' in tracked and not (base_dir / '.prflow').is_dir())
+        else:
+            held = {e['path']: e for e in base_entries if e['path'] in ('.prflow', '.prflow/config.json')
+                    and e['kind'] != 'deleted'}
+            read_path = held.get('.prflow/config.json', {}).get('read_path')
+            found, unstored = read_path is not None, bool(held)
+            config_file = root / read_path if found else None
+        if not found:
+            if unstored:
                 warnings.append('dependency_sources: none resolved, the base config is not a regular file')
             return []
         patterns = _dependency_patterns(config_file, root, warnings)
         if not patterns:
             return []
-        tracked = _tracked_dirs(root / views['head']['dir']) | _tracked_dirs(base_dir)
+        tracked = _tracked_dirs(inventories['head']) | _tracked_dirs(inventories['base'])
     except Stop as exc:
         warnings.append(f'dependency_sources: none resolved, a view inventory is unreadable: {exc.reason}')
         return []
@@ -1083,7 +1137,8 @@ def _prepare(args):
     built = []
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
-        for stale in (raw, published, run_dir / 'engine-setup.json', run_dir / 'pr-body.md',
+        # MODE_FILE first: a later deletion that fails must not leave an earlier pass's mode.
+        for stale in (run_dir / MODE_FILE, raw, published, run_dir / 'engine-setup.json', run_dir / 'pr-body.md',
                       run_dir / 'issue-context.md', run_dir / 'criteria.json',
                       run_dir / 'issue-compliance.md'):
             stale.unlink(missing_ok=True)
@@ -1126,6 +1181,7 @@ def _prepare(args):
             raw.unlink(missing_ok=True)
             return {'status': 'empty', 'slug': slug, 'run_id': run_id, 'base': base,
                     'base_sha': pinned, 'head_sha': head_sha, 'warnings': warnings}
+        source_view, notice, live = _choose_source_view(args.source_view, root, pinned, head_sha, warnings)
         typechange = sum(1 for row in table if row['s'].startswith('T'))
         raw_sections, logs_sections = _count_sections(raw)
         if raw_sections != len(table) + typechange:
@@ -1160,15 +1216,36 @@ def _prepare(args):
             # a traceback: the enclosing handler removes both caches on a Stop.
             raise Stop('filesystem', f'could not create {work_dir}: {exc}') from exc
         batches = _slice_batches(published, run_dir, rel, files, warnings)
-        views, timings = {}, {}
+        # Written last before the views, so fewer setup stops leave a live mode file behind.
+        _write_atomic(run_dir / MODE_FILE, source_view + '\n')
+        views, timings, entries = {}, {}, {}
         for revision, commit, other in zip(VIEW_REVISIONS, (head_sha, pinned), (pinned, head_sha), strict=True):
+            side = {}
+            if live is not None:
+                with _timed(live.seconds, 'plan'):
+                    side['live'] = (_live_head(root, live, warnings) if revision == 'head'
+                                    else _live_base(root, commit, entries['head']))
             view = _materialize_view(root, run_dir, revision, commit, other,
-                                     args.pr if revision == 'head' else '')
+                                     args.pr if revision == 'head' else '', **side)
             built.append(run_dir / Path(view['view_dir']).name)
             views[revision] = {'dir': view['view_dir'], 'revision': view['revision']}
             timings[revision] = {'revision': view['revision'], **view['seconds'],
                                  'file_count': view['file_count'], 'bytes': view['bytes']}
-        dependency_sources = _dependency_sources(root, views, warnings)
+            if live is not None:
+                entries[revision] = view['entries']
+                views[revision]['inventory'] = view['inventory_path']
+                timings[revision].update(from_checkout=view['from_checkout'], stored=view['stored'])
+        live_fields = {}
+        if live is None:
+            dependency_sources = _dependency_sources(root, views, warnings)
+        else:
+            views['head']['dir'] = '.'
+            with _timed(live.seconds, 'plan'):
+                live_fields['copied_changed'] = _copied_changed(entries['head'], live.changed)
+            with _timed(live.seconds, 'dependencies'):
+                dependency_sources = _dependency_sources(root, views, warnings, entries['base'])
+            sys.stderr.write('source-view: source_view=live ' + ' '.join(
+                f'{key}={value:.3f}' for key, value in _step_seconds(live.seconds).items()) + '\n')
         pr_out = None
         if args.mode != 'current-branch':
             body = 'unavailable'
@@ -1203,12 +1280,13 @@ def _prepare(args):
                       'has_new_types': has_new_types,
                       'test_relevant': _test_relevant(files, added_code)},
             'audit_hints': hints, 'audit_hints_truncated': truncated,
-            'views': views, 'dependency_sources': dependency_sources, 'pr': pr_out,
+            'views': views, 'source_view': source_view, **live_fields,
+            'dependency_sources': dependency_sources, 'pr': pr_out,
             'issue': {'number': issue, 'source': issue_source, 'context': context},
-            'warnings': warnings}
+            **({'notice': notice} if notice else {}), 'warnings': warnings}
         # Inside the fail-closed block: a record that cannot be written removes the caches too.
         _write_atomic(run_dir / 'engine-setup.json', json.dumps(result) + '\n')
-        _write_timing_record(run_dir, work_dir.name, timings)
+        _write_timing_record(run_dir, work_dir.name, timings, live)
         result['record'] = str(run_dir / 'engine-setup.json')
         return result
     except (Stop, OSError) as exc:
@@ -1295,6 +1373,9 @@ def return_shape_problems(ret, entry):
     for key in ('phase4_demoted', 'reject_drivers', 'criterion_exempt'):
         if key in ret and not (isinstance(ret[key], list) and all(isinstance(v, str) for v in ret[key])):
             problems.append(f'{key} not an array of finding ids')
+    # An older engine writes no notices; any other non-array would drop a notice unseen.
+    if 'notices' in ret and not (isinstance(ret['notices'], list) and all(isinstance(v, str) for v in ret['notices'])):
+        problems.append('notices not an array of strings')
     # A criterion_exempt id routes a finding past the fix threshold and the shadow's park gate. These
     # are the exemption's limits the return can show; its threshold and weighed grade are not in it.
     exempt = ret.get('criterion_exempt')
@@ -1516,6 +1597,23 @@ def _brief_rejections(setup, root, warnings):
     return counted(pr, state, lines)
 
 
+def _brief_copied(copied, warnings):
+    """The live brief's lines on the setup record's `copied_changed`."""
+    try:
+        total, rows = copied['total'], [(json.dumps(f['path'], ensure_ascii=False),
+                                         json.dumps(f['read_path'], ensure_ascii=False)) for f in copied['files']]
+        if type(total) is not int or total < len(rows):
+            raise TypeError(f'total {total!r} does not count the {len(rows)} files listed')
+    except (KeyError, TypeError) as exc:
+        warnings.append(f'the setup record has no usable copied_changed ({type(exc).__name__}: {exc})')
+        return ['Which changed files were copied is unavailable: take every `read_path` from the head inventory.']
+    if not total:
+        return ['Copied changed files: none.']
+    more = f' These are the first {len(rows)} of {total}; the head inventory gives the rest.' if total > len(rows) else ''
+    return [('Copied changed files. The checkout may hold different content at the repository path of each, so read the '
+             f'`read_path` given here.{more}'), '', *(f'- {path}: read {read}' for path, read in rows)]
+
+
 def cmd_brief(args):
     root = _repo_root()
     run_dir = Path(args.run_dir)
@@ -1560,6 +1658,10 @@ def cmd_brief(args):
             f'(revision {revision("views", "base", "revision")})'),
            f'- Diff: {revision("diff_path")}', '',
            'The Diff file is the change to assess; the views are context.', '']
+    if setup.get('source_view') == 'live':
+        out += ['## Source view: live', '', f'- Head inventory: {revision("views", "head", "inventory")}',
+                f'- Base inventory: {revision("views", "base", "inventory")}', '', *BRIEF_LIVE, '',
+                *_brief_copied(setup.get('copied_changed'), warnings), '']
     source = args.criteria_source if re.fullmatch(r'[a-z][a-z-]*', args.criteria_source) else 'unrecorded'
     if source == 'unrecorded':
         warnings.append(f'--criteria-source {args.criteria_source!r:.80} is not a source token')
@@ -1840,6 +1942,9 @@ def _inventory_text(inventory):
 VIEW_REVISIONS = ('head', 'base')
 # A view build's timed steps, in the order the source-view: line and the timing record give them.
 VIEW_TIMING_STEPS = ('ls_tree', 'catfile', 'prepare', 'create', 'write', 'inventory', 'total')
+# A live setup's steps outside its two view builds. Never merge these into VIEW_TIMING_STEPS: they
+# would then change copy mode's source-view: line.
+LIVE_TIMING_STEPS = ('tree', 'conditions', 'compare', 'plan', 'dependencies')
 
 
 def _json_string(path, key):
@@ -1907,11 +2012,17 @@ def timing_record_name(work_dir):
     return f'{TIMING_RECORD_PREFIX}{token}.json' if token else None
 
 
-def _write_timing_record(run_dir, work_dir, views):
+def _step_seconds(seconds):
+    return {f'{step}_seconds': round(value, 6) for step, value in seconds.items()}
+
+
+def _write_timing_record(run_dir, work_dir, views, live):
     """Write this entry's timing-and-identity record at the run folder's top level, where the
     telemetry persist step copies it; a failed write is one stderr line, never a stop."""
     record = {'written_at_ns': time.time_ns(), 'views': views, 'removal': None,
               'build': _build_identity()}
+    if live is not None:
+        record['live'] = _step_seconds(live.seconds)
     try:
         _write_atomic(run_dir / timing_record_name(work_dir), json.dumps(record) + '\n')
     except Stop as stop:
@@ -1930,6 +2041,8 @@ def is_view_dir_name(name):
 
 
 CONVERTING_ATTRS = ('filter', 'ident', 'working-tree-encoding')
+# The most times one comparison calls `git hash-object` again after a path it cannot hash.
+HASH_RERUNS = 20
 # Every `kind` a view inventory entry can carry (`_materialize_view` writes them).
 INVENTORY_KINDS = ('blob', 'lfs-pointer', 'symlink', 'submodule', 'path-too-long', 'deleted')
 
@@ -1947,55 +2060,486 @@ def _git_records(argv, root, data=None):
     return [raw.decode('utf-8', 'surrogateescape') for raw in proc.stdout.split(b'\0')[:-1]]
 
 
-def _file_change(root, path, size, oid, compare):
-    """Why the checkout file at `path` no longer holds blob `oid` of `size` bytes, or None. Only
-    a `compare` file has its raw bytes hashed; one failing read affects no other file."""
-    full = os.path.join(root, path)
-    if os.name == 'nt':
-        full = _extended_path(os.path.abspath(full))
-    try:
-        st = os.lstat(full)
-        if not stat.S_ISREG(st.st_mode):
-            return 'not a regular file'
-        if st.st_size != size:
-            return f'size {st.st_size}, blob size {size}'
-        if not compare:
-            return None
-        digest = hashlib.new('sha256' if len(oid) == 64 else 'sha1', b'blob %d\0' % size)
-        with open(full, 'rb') as fh:
-            for chunk in iter(lambda: fh.read(CATFILE_CHUNK), b''):
-                digest.update(chunk)
-    except FileNotFoundError:
-        return 'missing'
-    except OSError as exc:
-        return f'unreadable ({exc.strerror or type(exc).__name__})'
-    return None if digest.hexdigest() == oid.lower() else 'bytes differ from the blob'
+def _checkout_paths(root):
+    """A function giving a repository path's filesystem form under `root`: on Windows the
+    extended-length one."""
+    if os.name != 'nt':
+        return lambda path: os.path.join(root, path)
+    top = _extended_path(os.path.abspath(root)).rstrip('\\') + '\\'
+    return lambda path: top + path.replace('/', '\\')
+
+
+def _hash_line(path):
+    """`path` as one `--stdin-paths` line. Never send it unquoted: git drops a trailing carriage
+    return and un-quotes a leading `"`, so it would hash another file."""
+    raw = path.encode('utf-8', 'surrogateescape')
+    return b'"' + re.sub(rb'[\x00-\x1f\x7f"\\]', lambda m: b'\\%03o' % m[0][0], raw) + b'"\n'
+
+
+def _hash_files(root, converted, raw):
+    """{path: (blob id, None) or (None, why it has none)}: the `converted` files hashed after git's
+    check-in conversion, the `raw` ones as their bytes are. A path git cannot hash ends its call,
+    so the paths after it are sent again, until HASH_RERUNS + 1 paths have failed."""
+    out, failed = {}, 0
+    for paths, flags in ((converted, ()), (raw, ('--no-filters',))):
+        while paths:
+            why = f'not tried after {failed} files git could not hash' if failed > HASH_RERUNS else None
+            if why is None:
+                try:
+                    proc = _git(['hash-object', *flags, '--stdin-paths'], root, data=b''.join(map(_hash_line, paths)))
+                except OSError as exc:
+                    why = f'git hash-object could not start: {exc}'
+            if why is None:
+                ids = proc.stdout.decode('ascii', 'replace').split('\n')[:-1]
+                expected = len(ids) == len(paths) if proc.returncode == 0 else len(ids) < len(paths)
+                if not (expected and all(map(HEX40_RE.match, ids))):
+                    why = f'git hash-object exited {proc.returncode} with {len(ids)} lines for {len(paths)} paths'
+            if why is not None:
+                out.update(dict.fromkeys(paths, (None, why)))
+                break
+            out.update((path, (oid, None)) for path, oid in zip(paths, ids))
+            if proc.returncode == 0:
+                break
+            out[paths[len(ids)]] = None, _err(proc)
+            failed, paths = failed + 1, paths[len(ids) + 1:]
+    return out
+
+
+class Comparison(NamedTuple):
+    """What checkout_changes found: {path: cause} of the changed files, the subset of those paths
+    whose content it could not establish, every path `git status` reports and {path: `filter`
+    value}."""
+    changes: dict
+    unconfirmed: set
+    reported: set
+    filters: dict
 
 
 def checkout_changes(root, files):
-    """{path: cause} for each of `files` ({path: (size, blob id)}) whose checkout file no longer
-    holds its committed bytes: not a regular file, a size other than the blob's, or, for a
+    """The Comparison of each of `files` ({path: (size, blob id)}) with its checkout file. A file is
+    changed when its name is not UTF-8, so its inventory path cannot open it; when it is missing or not
+    a regular file; when its size is not its blob's, unless it
+    has none of CONVERTING_ATTRS and hashes to the blob after git's check-in conversion; and, for a
     same-size file showing a sign (a `CONVERTING_ATTRS` attribute, a `git status` change, an
-    assume-unchanged or skip-worktree index flag), raw bytes whose blob ID differs. Raises
-    ValueError when a git command it needs fails."""
-    signs = {rec[3:] for rec in _git_records(
+    assume-unchanged or skip-worktree index flag), when its raw bytes do not hash to the blob. One
+    that cannot be read or hashed is changed and unconfirmed. Raises ValueError when `git status`,
+    `git ls-files` or `git check-attr` fails."""
+    # Without --no-renames a staged rename hides a different file now at the old path.
+    reported = {rec[3:] for rec in _git_records(
         ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=no',
          '--ignore-submodules=all', '--no-renames'], root)}
-    signs.update(rec[2:] for rec in _git_records(['ls-files', '-v', '-z'], root)
-                 if rec[:1].islower() or rec[:1] == 'S')
+    signs = reported | {rec[2:] for rec in _git_records(['ls-files', '-v', '-z'], root)
+                        if rec[:1].islower() or rec[:1] == 'S'}
+    converting, filters = set(), {}
     if files:
         attrs = _git_records(['check-attr', '-z', '--stdin', *CONVERTING_ATTRS], root,
                              data=b''.join(p.encode('utf-8', 'surrogateescape') + b'\0' for p in files))
         if len(attrs) % 3:
             raise ValueError(f'git check-attr printed {len(attrs)} fields, not path/attribute/value triples')
-        signs.update(attrs[i] for i in range(0, len(attrs) - 2, 3)
-                     if attrs[i + 2] not in ('unspecified', 'unset'))
-    changes = {}
-    for path, (size, oid) in files.items():
-        cause = _file_change(root, path, size, oid, path in signs)
-        if cause:
-            changes[path] = cause
-    return changes
+        for path, name, value in zip(attrs[::3], attrs[1::3], attrs[2::3]):
+            if value not in ('unspecified', 'unset'):
+                converting.add(path)
+                if name == 'filter':
+                    filters[path] = value
+    changes, unconfirmed, converted, raw = {}, set(), [], []
+    checkout = _checkout_paths(root)
+    for path, (size, _) in files.items():
+        if _inventory_form(path) != path:
+            changes[path] = 'its name is not UTF-8'
+            continue
+        try:
+            st = os.lstat(checkout(path))
+        except (FileNotFoundError, NotADirectoryError):
+            changes[path] = 'missing'
+            continue
+        except OSError as exc:
+            changes[path] = f'unreadable ({exc.strerror or type(exc).__name__})'
+            unconfirmed.add(path)
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            changes[path] = 'not a regular file'
+        elif st.st_size != size:
+            changes[path] = f'size {st.st_size}, blob size {size}'
+            if path not in converting:
+                converted.append(path)
+        elif path in converting or path in signs:
+            changes[path] = 'bytes differ from the blob'
+            raw.append(path)
+    for path, (oid, why) in _hash_files(root, converted, raw).items():
+        if why is not None:
+            changes[path] = f'could not be hashed ({why})'
+            unconfirmed.add(path)
+        elif oid == files[path][1].lower():
+            del changes[path]
+    return Comparison(changes, unconfirmed, reported, filters)
+
+
+class _Refused(Exception):
+    """A live-mode condition that does not hold, or whose check could not run, and its remedy."""
+
+
+class _TreeFile(NamedTuple):
+    """One `git ls-tree -l` entry. `path` keeps undecodable bytes as surrogates; `size` is None for a
+    submodule and for a blob the repository lacks."""
+    mode: str
+    gtype: str
+    oid: str
+    path: str
+    size: int | None
+
+    @property
+    def regular(self):
+        return self.gtype == 'blob' and self.mode != GIT_MODE_SYMLINK
+
+    @property
+    def shown(self):
+        """`path` as _ls_tree decodes it, the form an inventory holds."""
+        return _inventory_form(self.path)
+
+
+def _inventory_form(path):
+    """A path git printed, decoded with surrogates, in the form _ls_tree decodes it to."""
+    return path.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+
+
+class _LivePlan(NamedTuple):
+    """What the live conditions established: the head commit's _TreeFiles, their Comparison with the
+    checkout, the paths the change adds or modifies, and {LIVE_TIMING_STEPS step: seconds}, which
+    setup keeps adding to after the conditions."""
+    tree: list
+    compared: Comparison
+    changed: set
+    seconds: dict
+
+
+@contextlib.contextmanager
+def _timed(seconds, step):
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        seconds[step] += time.perf_counter() - start
+
+
+@contextlib.contextmanager
+def _condition(what):
+    """Turn any failure to check the condition `what` into its refusal."""
+    try:
+        yield
+    # ValueError: a git command _git_records ran failed; MemoryError: an imported file too large to read.
+    except (Stop, ValueError, OSError, MemoryError) as exc:
+        raise _Refused(f'setup could not check that {what}: {exc}') from exc
+
+
+def _named(paths, causes=None):
+    """The first few of `paths` for a message, each printable on one line and followed by its cause
+    in `causes`, {path: cause}, when that holds one."""
+    paths = sorted(paths)
+    shown = [repr(p) + (f' ({causes[p]})' if p in (causes or {}) else '') for p in paths[:3]]
+    return ', '.join(shown) + (f' and {len(paths) - 3} more' if len(paths) > 3 else '')
+
+
+def _sized_tree(commit, root):
+    entries = []
+    for record in _git_records(['ls-tree', '-r', '-l', '-z', commit], root):
+        meta, path = record.split('\t', 1)
+        mode, gtype, oid, size = meta.split()
+        entries.append(_TreeFile(mode, gtype, oid, path, int(size) if size.isdigit() else None))
+    return entries
+
+
+def _raw_changes(base, head, root):
+    """(old mode, new mode, path) of every path the change `<base>...<head>` touches, a rename as a
+    deletion and an addition."""
+    fields = _git_records(['diff', '--raw', '-z', '--no-renames', '--ignore-submodules=none',
+                           f'{base}...{head}'], root)
+    if len(fields) % 2:
+        raise ValueError('git diff --raw output ended inside a record')
+    return [(*meta.lstrip(':').split()[:2], path) for meta, path in zip(fields[::2], fields[1::2])]
+
+
+def _is_root_launch_file(path):
+    """True for a root launch file: the root's own CLAUDE.md, CLAUDE.local.md and AGENTS.md, and its
+    `.claude/` folder except `.claude/rules/` and any of those names in a subfolder."""
+    parts = path.casefold().split('/')
+    if len(parts) == 1:
+        return parts[0] in HARNESS_INSTRUCTION_BASENAMES
+    return parts[0] == '.claude' and (
+        len(parts) == 2 or (parts[1] != 'rules' and parts[-1] not in HARNESS_INSTRUCTION_BASENAMES))
+
+
+# A lookahead, so an `@` inside an earlier token, as in `@a@b.md`, still starts an import.
+IMPORT_TOKEN_RE = re.compile(r'(?=@((?:\\ |[^\s\\\ufeff\0]){1,4096}))')
+# Claude Code follows imports four levels deep.
+IMPORT_LEVELS = 4
+
+
+def _import_names(text, folder, roots):
+    """{casefolded path: path} of the repository paths the `@` tokens of `text`, a file in `folder`,
+    name; `roots` are the repository root's spellings, the one relative paths join first."""
+    names = {}
+    for token in IMPORT_TOKEN_RE.findall(text):
+        written = token.replace('\\ ', ' ')
+        cut = written.split('#', 1)[0]
+        end = len(cut)
+        while end and unicodedata.category(cut[end - 1])[0] in 'PS':
+            end -= 1
+        for name in {written, cut, cut[:end]} - {''}:
+            home = name.startswith('~/')
+            full = os.path.expanduser(name) if home else os.path.join(roots[0], folder, name)
+            forms = [os.path.normpath(full)]
+            if home or os.path.isabs(name):
+                forms.append(os.path.realpath(full))
+            for form in forms:
+                form = form.replace(os.sep, '/')
+                for top in roots:
+                    if form[:len(top) + 1].casefold() == f'{top}/'.casefold():
+                        names.setdefault(form[len(top) + 1:].casefold(), form[len(top) + 1:])
+    return names
+
+
+def _blob_texts(oids, root):
+    """Each blob's text, in order."""
+    reader = _CatFile(oids, root, {'catfile': 0.0, 'write': 0.0})
+    try:
+        texts = []
+        for oid in oids:
+            out = io.BytesIO()
+            reader.content(oid, reader.header(oid), out)
+            texts.append(out.getvalue().decode('utf-8', 'replace'))
+        reader.finish()
+        return texts
+    finally:
+        reader.close()
+
+
+def _untracked_text(full):
+    """The text of an imported file HEAD does not track, or None when the path names no file."""
+    try:
+        if not stat.S_ISREG(os.stat(full).st_mode):
+            return None
+        with open(full, 'rb') as fh:
+            return fh.read().decode('utf-8', 'replace')
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        # EINVAL and ENAMETOOLONG: text no file name can hold; ELOOP: a link loop, which reaches no file.
+        # Windows maps unknown errors to EINVAL too, so there only an invalid name (123) or loop (1921) counts.
+        if exc.errno in (errno.EINVAL, errno.ENAMETOOLONG, errno.ELOOP) and getattr(exc, 'winerror', None) in (
+                None, 123, 1921):
+            return None
+        raise
+
+
+def _imported_files(root, tree, changed):
+    """The casefolded paths imported within IMPORT_LEVELS levels, a direct import the first, by the tracked
+    instruction files that are not root launch files. A file HEAD tracks is read there, any other
+    from the checkout. It returns early once a path in `changed` (casefolded) is imported."""
+    roots = list(dict.fromkeys(p.replace(os.sep, '/').rstrip('/') for p in
+                               (os.path.abspath(root), os.path.realpath(root))))
+    checkout = _checkout_paths(root)
+    level = [f for f in tree if f.regular and _is_harness_instruction(f.path) and not _is_root_launch_file(f.path)]
+    imported, read, tracked, untracked = set(), {f.path for f in level}, None, []
+    for _ in range(IMPORT_LEVELS):
+        texts = list(zip((f.path for f in level), _blob_texts([f.oid for f in level], root) if level else ()))
+        names = {}
+        for path, text in texts + untracked:
+            names.update(_import_names(text, posixpath.dirname(path), roots))
+        new = {name: path for name, path in names.items() if name not in imported}
+        imported.update(new)
+        if not new or not changed.isdisjoint(imported):
+            break
+        if tracked is None:
+            tracked = {}
+            for f in tree:
+                tracked.setdefault(f.path.casefold(), []).append(f)
+        level, untracked = [], []
+        for name, path in new.items():
+            if name in tracked:
+                level += [f for f in tracked[name] if f.regular and f.path not in read]
+            else:
+                text = _untracked_text(checkout(path))
+                if text is not None:
+                    untracked.append((path, text))
+        read.update(f.path for f in level)
+    return imported
+
+
+def _live_plan(root, base, head):
+    """Check live mode's conditions and compare the head commit with the checkout; raises _Refused
+    naming the first condition that fails."""
+    # Keep this first: on GitHub Actions none of the other checks may run.
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        raise _Refused('the run is on GitHub Actions, where reviews use copy mode')
+    seconds = dict.fromkeys(LIVE_TIMING_STEPS, 0.0)
+    checkout = _checkout_paths(root)
+    with _timed(seconds, 'conditions'):
+        with _condition('the checkout is at the reviewed commit'):
+            proc = _git(['rev-parse', '--verify', 'HEAD^{commit}'], root)
+            at = proc.stdout.decode('ascii', 'replace').strip()
+            if proc.returncode != 0:
+                raise ValueError(_err(proc))
+        if at != head:
+            raise _Refused(f'the checkout is at {at}, not at the reviewed commit {head}; check that commit out')
+        with _condition('no other copy of the review helpers is vendored in the checkout'):
+            vendored = checkout('.prflow/vendor/prflow/scripts')
+            foreign = any(_present(os.path.join(vendored, name)) for name in
+                          ('review-engine-io.py', 'normalize-verdicts.py')
+                          ) and not os.path.samefile(vendored, Path(__file__).resolve().parent)
+        if foreign:
+            raise _Refused('the checkout holds another copy of the review helpers in '
+                           '.prflow/vendor/prflow/scripts/; refresh or delete .prflow/vendor/prflow/')
+        with _condition('the change touches no submodule, symlink or instruction file'):
+            changes = _raw_changes(base, head, root)
+        links = [path for old, new, path in changes if {old, new} & {GIT_MODE_SUBMODULE, GIT_MODE_SYMLINK}]
+        if links:
+            raise _Refused(f'the change touches a submodule or symlink ({_named(links)})')
+        kept = {path for _, new, path in changes if int(new, 8)}
+    with _timed(seconds, 'tree'), _condition('the reviewed commit can be listed'):
+        tree = _sized_tree(head, root)
+    with _timed(seconds, 'conditions'):
+        imported = set()
+
+        def watched(path):
+            return path.casefold() in imported or (_is_harness_instruction(path) and not _is_root_launch_file(path))
+
+        def refuse_changed():
+            hits = [path for path in kept if watched(path)]
+            if hits:
+                raise _Refused('the change adds or modifies an instruction file or a file one imports '
+                               f'({_named(hits)})')
+
+        refuse_changed()
+        with _condition('the change modifies no file an instruction file imports'):
+            imported = _imported_files(root, tree, {path.casefold() for path in kept})
+        refuse_changed()
+
+        def local(path):
+            return not path.startswith('.prflow/tmp/') and watched(path)
+
+        with _condition('no instruction file is untracked or newly staged'):
+            # A trailing slash names a nested repository or a linked worktree.
+            loose = [path for path in _git_records(['ls-files', '--others', '--exclude-standard', '-z'], root)
+                     if not path.endswith('/') and local(path)]
+            index = {path: meta[:6] for meta, path in (
+                record.split('\t', 1) for record in _git_records(['ls-files', '-s', '-z'], root))}
+            blobs = {f.path for f in tree if f.gtype == 'blob'}
+            loose += [path for path, mode in index.items() if path not in blobs and mode != GIT_MODE_SUBMODULE
+                      and local(path) and _present(checkout(path))]
+        if loose:
+            raise _Refused('an instruction file or a file one imports is untracked or newly staged '
+                           f'({_named(loose)}); commit, ignore or remove it')
+    with _timed(seconds, 'compare'), _condition('the checkout holds the reviewed files'):
+        compared = checkout_changes(root, {f.path: (f.size, f.oid) for f in tree
+                                           if f.regular and f.size is not None})
+    with _timed(seconds, 'conditions'), _condition('no instruction file is edited'):
+        edited = [f.path for f in tree if f.path in (compared.changes if f.regular else compared.reported)
+                  and index.get(f.path) != GIT_MODE_SUBMODULE and f.gtype == 'blob'
+                  and local(f.path) and _present(checkout(f.path))]
+    if edited:
+        raise _Refused('an instruction file or a file one imports could not be shown to match its commit in the '
+                       f'checkout ({_named(edited, compared.changes)}); commit or undo any uncommitted edit')
+    return _LivePlan(tree, compared, kept, seconds)
+
+
+def _config_source_view(base, root):
+    """(value, None) of the `prflow_review.source_view` committed at `base`, (None, None) when nothing
+    sets it, or (None, why its config cannot be used)."""
+    path = '.prflow/config.json'
+    try:
+        # The tree entries first: git cat-file fails alike for an absent file and a failed read.
+        for name, modes, what in (('.prflow', ('040000',), 'a folder'),
+                                  (path, ('100644', '100755'), 'a regular file')):
+            entry = _git_records(['ls-tree', '-z', '--full-tree', base, name], root)
+            if not entry:
+                return None, None
+            mode, _, oid = entry[0].split('\t', 1)[0].split()
+            if mode not in modes:
+                return None, f"the base commit's {name} is not {what}"
+        proc = _git(['cat-file', 'blob', oid], root)
+        if proc.returncode != 0:
+            raise ValueError(_err(proc))
+    except (OSError, ValueError) as exc:
+        return None, f"the base commit's {path} cannot be read: {exc}"
+    try:
+        # Never json.loads the bytes: that accepts a byte-order mark and UTF-16.
+        config = json.loads(proc.stdout.decode('utf-8'))
+    except (ValueError, RecursionError) as exc:
+        return None, f"the base commit's {path} is not UTF-8 JSON: {exc}"
+    if not isinstance(config, dict):
+        return None, f"the base commit's {path} is not a JSON object"
+    section = config.get('prflow_review')
+    if section is not None and not isinstance(section, dict):
+        return None, f"prflow_review in the base commit's {path} is not a JSON object"
+    return (section or {}).get('source_view'), None
+
+
+def _choose_source_view(asked, root, base, head, warnings):
+    """(`live` or `copy`, the record's notice or None, the _LivePlan or None). A failed condition
+    stops a `live` argument; under `config` it, an unusable config and a value other than `live`
+    and `copy` each give copy mode with a warning, and a notice when the value is a string and the
+    run is not on GitHub Actions."""
+    value, why = _config_source_view(base, root) if asked == 'config' else (asked, None)
+    if why is None:
+        if value in (None, 'copy'):
+            return 'copy', None, None
+        if value != 'live':
+            shown = {list: 'array', dict: 'object'}.get(type(value)) or json.dumps(value)
+            why = f'prflow_review.source_view is {shown}, neither "live" nor "copy"'
+        else:
+            try:
+                return 'live', None, _live_plan(root, base, head)
+            except _Refused as exc:
+                why = ' '.join(str(exc).split())
+                if asked == 'live':
+                    raise Stop('source-view', f'live mode cannot start: {why}. Copy mode checks no '
+                                              'condition: run again with --copy') from exc
+    warnings.append(f'source_view: copy mode used: {why}')
+    noticed = isinstance(value, str) and os.environ.get('GITHUB_ACTIONS') != 'true'
+    return 'copy', f'PRFlow live review used copy mode: {why}.' if noticed else None, None
+
+
+def _live_head(root, plan, warnings):
+    """The head's _LiveSide: it serves from the checkout each regular file the comparison found
+    unchanged, labelled `lfs-pointer` only when its start shows pointer text under the lfs filter;
+    one whose start cannot be read is labelled `blob` with a warning."""
+    checkout, served = _checkout_paths(root), {}
+    for index, f in enumerate(plan.tree):
+        if not f.regular or f.size is None or f.path in plan.compared.changes:
+            continue
+        kind = 'blob'
+        if plan.compared.filters.get(f.path) == 'lfs':
+            try:
+                with open(checkout(f.path), 'rb') as fh:
+                    if fh.read(len(LFS_POINTER_PREFIX)) == LFS_POINTER_PREFIX:
+                        kind = 'lfs-pointer'
+            except OSError as exc:
+                warnings.append(f'source_view: {f.path!r} is served as blob: the start of this lfs-filtered '
+                                f'file could not be read ({exc.strerror or type(exc).__name__})')
+        served[index] = {'path': f.path, 'stored_path': f.path, 'kind': kind, 'size': f.size, 'sha': f.oid,
+                         'read_path': f.path}
+    return _LiveSide([(f.mode, f.gtype, f.oid, f.shown) for f in plan.tree], served)
+
+
+def _live_base(root, commit, head_entries):
+    """The base's _LiveSide: a file with the blob id head has at its path is read where head's is."""
+    entries = _ls_tree(commit, root)
+    readable = {e['path']: e for e in head_entries if 'read_path' in e}
+    served = {}
+    for index, (mode, gtype, oid, path) in enumerate(entries):
+        # The mode too: one blob can be a symlink here and a regular file at head.
+        if gtype == 'blob' and mode != GIT_MODE_SYMLINK and readable.get(path, {}).get('sha') == oid:
+            served[index] = readable[path]
+    return _LiveSide(entries, served)
+
+
+def _copied_changed(head_entries, changed):
+    """The record's `copied_changed`: the files in `changed` that the head view folder stores."""
+    shown = set(map(_inventory_form, changed))
+    files = sorted((e['path'], e['read_path']) for e in head_entries
+                   if e['path'] in shown and e.get('read_path', e['path']) != e['path'])
+    return {'total': len(files), 'files': [{'path': path, 'read_path': read_path}
+                                           for path, read_path in files[:COPIED_CHANGED_CAP]]}
 
 
 def _remove_created(stop, folders):
@@ -2008,9 +2552,18 @@ def _remove_created(stop, folders):
             f'{path} ({describe(reasons.get(path)) or "cause not reported"})' for path in left)
 
 
-def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
+class _LiveSide(NamedTuple):
+    """One side of a live view: the commit's _ls_tree entries, and {an entry's position in that list:
+    inventory entry} of the files served from elsewhere, which the view folder never holds."""
+    entries: list
+    served: dict
+
+
+def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr, live=None):
     """Materialize a commit-bound source view (issue #851) for engine setup: a run-scoped
     directory of blobs from `git ls-tree`/`git cat-file` plus an `inventory.json` manifest.
+    With `live`, a _LiveSide, the folder holds only the files it does not serve, each readable
+    inventory entry gets a `read_path`, and the result adds `entries`, `from_checkout` and `stored`.
     Harness-instruction files (_is_harness_instruction) are stored under a `.src` suffix; symlink,
     submodule and Git LFS pointer entries are recorded, never followed. Fails closed on producer
     errors (including an unavailable commit, failed read, partial write or unsafe repository path)
@@ -2030,6 +2583,8 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
     fs_view_dir = _fs_path(run_dir) / view_name
     timing = dict.fromkeys(VIEW_TIMING_STEPS, 0.0)
     started, catfile = time.perf_counter(), None
+    rel = view_dir.relative_to(root).as_posix() if view_dir.is_relative_to(root) else view_dir.as_posix()
+    served = {} if live is None else live.served
     try:
         fs_view_dir.mkdir(parents=True)
     except OSError as exc:
@@ -2038,22 +2593,30 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
     try:
         target_dir = fs_view_dir.resolve()
         start = time.perf_counter()
-        raw_entries = _ls_tree(commit, root)
-        blob_oids = [oid for mode, gtype, oid, _ in raw_entries
-                     if gtype == 'blob' and mode != GIT_MODE_SYMLINK]
+        raw_entries = _ls_tree(commit, root) if live is None else live.entries
+        blob_oids = [oid for index, (mode, gtype, oid, _) in enumerate(raw_entries)
+                     if gtype == 'blob' and mode != GIT_MODE_SYMLINK and index not in served]
         timing['ls_tree'] = time.perf_counter() - start
         if blob_oids:
             catfile = _CatFile(blob_oids, root, timing)
         inventory_entries, total_bytes, too_long, name_ruled = [], 0, 0, 0
         # Stored names written so far and their folders; `written` maps an inventory index to its target.
         written_names, written_dirs, written, folded_files = set(), set(), {}, []
-        for mode, gtype, oid, path in raw_entries:
+        harness = {}  # inventory index: its `.src` name
+        for index, (mode, gtype, oid, path) in enumerate(raw_entries):
             if mode == GIT_MODE_SUBMODULE or gtype == 'commit':
                 inventory_entries.append({'path': path, 'stored_path': None,
                                           'kind': 'submodule', 'size': None, 'sha': oid})
                 continue
             prepare = time.perf_counter()
             stored_rel, renamed = _stored_view_rel(path)
+            if renamed:
+                harness[len(inventory_entries)] = stored_rel
+            if index in served:
+                timing['prepare'] += time.perf_counter() - prepare
+                total_bytes += served[index]['size']
+                inventory_entries.append(served[index])
+                continue
             target = _view_target(path, stored_rel, target_dir)
             timing['prepare'] += time.perf_counter() - prepare
             if mode == GIT_MODE_SYMLINK:
@@ -2124,6 +2687,8 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
                      'size': size, 'sha': oid}
             if renamed:
                 entry['original_path'] = path
+            if live is not None:
+                entry['read_path'] = f'{rel}/{stored_rel}'
             written[len(inventory_entries)] = target
             written_names.add(stored_rel)
             written_dirs.update('/'.join(parts[:i]) for i in range(1, len(parts)))
@@ -2160,12 +2725,12 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
                     too_long += 1
                     inventory_entries[index] = {'path': gone['path'], 'stored_path': None,
                                                 'kind': 'path-too-long', 'size': None, 'sha': gone['sha']}
-        harness_renamed = {e['path']: e['stored_path'] for e in inventory_entries
-                           if e.get('original_path')}
+        harness_renamed = {inventory_entries[i]['path']: name for i, name in harness.items()
+                           if inventory_entries[i]['stored_path'] is not None}
         blob_count = sum(1 for e in inventory_entries if e['kind'] in ('blob', 'lfs-pointer'))
         inventory = {'revision': commit, 'entries': inventory_entries,
                      'harness_renamed': harness_renamed, 'file_count': blob_count,
-                     'bytes': total_bytes}
+                     'bytes': total_bytes, **({} if live is None else {'source_view': 'live'})}
         start = time.perf_counter()
         try:
             _write_atomic(fs_view_dir / 'inventory.json', _inventory_text(inventory))
@@ -2184,15 +2749,18 @@ def _materialize_view(root, run_dir, revision, commit_arg, diff_base, pr):
         if catfile is not None:
             catfile.close()
     timing['total'] = time.perf_counter() - started
-    seconds = {f'{step}_seconds': round(timing[step], 6) for step in VIEW_TIMING_STEPS}
-    rel = view_dir.relative_to(root).as_posix() if view_dir.is_relative_to(root) else view_dir.as_posix()
+    seconds, counts = _step_seconds(timing), {}
+    if live is not None:
+        counts = {'from_checkout': sum(e.get('read_path') == e['path'] for e in inventory_entries),
+                  'stored': sum(e.get('read_path', '').startswith(f'{rel}/') for e in inventory_entries)}
     sys.stderr.write(f'source-view: revision={commit} file_count={blob_count} bytes={total_bytes} '
                      f'path_too_long={too_long} (name_rule={name_ruled}) '
-                     + ' '.join(f'{key}={value:.3f}' for key, value in seconds.items()) + '\n')
+                     + ' '.join([*(f'{key}={value:.3f}' for key, value in seconds.items()),
+                                 *(f'{key}={value}' for key, value in counts.items())]) + '\n')
     return {'status': 'ok', 'revision': commit, 'view_dir': rel,
             'inventory_path': f'{rel}/inventory.json', 'file_count': blob_count,
             'bytes': total_bytes, 'path_too_long_count': too_long,
-            'seconds': seconds}
+            'seconds': seconds, **counts, **({} if live is None else {'entries': inventory_entries})}
 
 
 def build_parser():
@@ -2211,6 +2779,7 @@ def build_parser():
     prep.add_argument('--pr', default='')
     prep.add_argument('--slug', default='')
     prep.add_argument('--issue', default='')
+    prep.add_argument('--source-view', choices=SOURCE_VIEW_ARGS)
     prep.set_defaults(func=cmd_setup_prepare)
     emit = sub.add_parser('setup-emit')
     emit.add_argument('--record', required=True)

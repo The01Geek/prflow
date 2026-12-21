@@ -94,12 +94,17 @@ SAW = "PHPROBE_SAW"
 # them a run that never started reads identically to one where nothing substituted.
 CONTROL_BEFORE = "PHPROBE_SKILL_REACHED"
 CONTROL_AFTER = "PHPROBE_CONTROL_AFTER"
+# Issue #4310: the skill's direct read runs the script through the Bash tool, so that
+# call's tool_result is the GITHUB_ACTIONS value a session's own command sees. It is
+# graded on its own line and never changes the #1264 verdict.
+DIRECT_READ = ".github/probe-plugin/phprobe-read-env.sh"
+GHA_MARKER = "PHPROBE_GHA"
 
 # Limb (a) is NEGATIVE only when the echo-back carries the placeholder in its UNEXECUTED
 # form. Matching the raw shape rather than "absence of the marker" is the whole guard: an
 # absence test would read an unsubstituted line as INCONCLUSIVE and lose the routing signal
 # issue #1264 needs. Neither fragment can survive substitution — the script's stdout is one
-# `PHPROBE_ENV <value>` line that names neither its own path nor the backtick-bang syntax.
+# line that names neither its own path nor the backtick-bang syntax.
 _UNEXECUTED_FRAGMENTS = ("phprobe-read-env.sh", "!`")
 
 # A value is OBSERVED only if it is one the probe can actually produce. The agent's own
@@ -218,6 +223,54 @@ def collect_results(parsed):
 
     walk(parsed)
     return results
+
+
+def gha_verdict(parsed, note_top):
+    """Return (state, detail) for the GITHUB_ACTIONS value the direct read printed.
+
+    TRUE only when every printed value is `true`; NOT_TRUE when one is anything else,
+    UNSET and EMPTY included; UNMEASURED when the file did not read cleanly or no
+    direct-read call returned a value."""
+    if note_top:
+        return "UNMEASURED", "the execution file could not be read cleanly: " + note_top
+    ids, results = set(), {}
+
+    def walk(o):
+        if isinstance(o, dict):
+            if (o.get("type") == "tool_use" and isinstance(o.get("input"), dict)
+                    and str(o["input"].get("command", "")).strip() == DIRECT_READ
+                    and isinstance(o.get("id"), str)):
+                ids.add(o["id"])
+            if (o.get("type") == "tool_result" and not o.get("is_error")
+                    and isinstance(o.get("tool_use_id"), str)):
+                content = o.get("content")
+                if isinstance(content, list):
+                    content = " ".join(
+                        str(c.get("text", "")) for c in content if isinstance(c, dict)
+                    )
+                results[o.get("tool_use_id")] = str(content)
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for it in o:
+                walk(it)
+
+    walk(parsed)
+    # The rest of the line, unstripped: the script prints the value raw, and ` true` or
+    # `true\r` is not the `true` a cloud check compares against.
+    pat = re.compile(re.escape(GHA_MARKER) + r" (.*)$", re.MULTILINE)
+    values = {v for i in ids if i in results for v in pat.findall(results[i])}
+    if not values:
+        return "UNMEASURED", (
+            f"no successful `{DIRECT_READ}` call printed {GHA_MARKER}, so the value a "
+            "session's command sees is unestablished; re-run the probe"
+        )
+    if values == {"true"}:
+        return "TRUE", "a command the session ran through its Bash tool saw GITHUB_ACTIONS=true"
+    return "NOT_TRUE", (
+        f"a command the session ran through its Bash tool saw {sorted(values)}: a cloud "
+        "check that reads GITHUB_ACTIONS as `true` would treat this run as local"
+    )
 
 
 def compute_verdict(tool_uses, note_top):
@@ -348,6 +401,8 @@ def main(argv):
             else "workflow-side composition, or a re-run — NOT the placeholder mechanism"
         )
     )
+    gha_state, gha_detail = gha_verdict(parsed, note_top)
+    print(f"GITHUB_ACTIONS (#4310): {gha_state} — {gha_detail}")
     print("-" * 72)
     print(f"recorded tool_use entries ({len(tool_uses)}):")
     for t in tool_uses:

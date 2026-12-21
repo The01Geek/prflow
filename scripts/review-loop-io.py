@@ -35,7 +35,8 @@ Subcommands:
                  its own folder: DIR for step1, DIR-shadow for shadow; a folder that cannot
                  be examined holds no mode file) is settled first (`_settle_live`); a change
                  ends in the live stop: status error, step `live-check`, `dirty_check:
-                 unestablished`, `dirty_detail`, `restored: []`, the own folder's views
+                 unestablished`, `dirty_detail`, `restored: []`, `cause` and `notice`
+                 as live-check prints them, the own folder's views
                  deleted (`views_left`), exit 1, nothing restored, merged or graded. Then the
                  branch guard (`git rev-parse --abbrev-ref HEAD` vs B: `branch-mismatch` /
                  `branch-unestablished`, nothing else runs). A live entry that passed
@@ -93,8 +94,10 @@ Subcommands:
                  setup's timing record (`_add_removal` owns when it is written).
                  Parsed by hand: every refused operand prints a status `error` line and exits 2.
     live-check   `--run-dir DIR`: for a live DIR, `_settle_live`'s result printed as {status:
-                 unchanged|changed, detail}; for any other DIR {status: not-live, detail},
-                 comparing and writing nothing. Exit 0 for all three. Parsed by hand like
+                 unchanged|changed, detail}, a changed one adding `cause` (`changed`, or
+                 `unconfirmed` when no change is shown) and `notice`, text for a person;
+                 live-check.json also holds the check's `seconds`. For any other DIR
+                 {status: not-live, detail}, comparing and writing nothing. Exit 0 for all three. Parsed by hand like
                  views-remove: a missing or extra operand, an unknown flag, an unsubstituted
                  placeholder, or a DIR that does not exist or cannot be examined is a usage
                  error (exit 2, no file written).
@@ -142,6 +145,7 @@ try:
     _slug = _reio._slug
     SAFE_COMPONENT_RE = _reio.SAFE_COMPONENT_RE
     _is_view_dir_name = _reio.is_view_dir_name
+    MODE_FILE = _reio.MODE_FILE
     # Loading the sibling above put scripts/ on sys.path; verdict_report is the severity ladder's one home.
     from tree_removal import climbs, describe, remove_tree
     from verdict_report import SEVERITIES
@@ -910,7 +914,7 @@ def _usage(step, reason):
     return 2
 
 
-MODE_FILE, LIVE_CHECK_FILE = 'source-view-mode.txt', 'live-check.json'
+LIVE_CHECK_FILE = 'live-check.json'
 _LIVE_FILES = (MODE_FILE, LIVE_CHECK_FILE)
 _SHOWN_CHANGES = 20
 
@@ -948,65 +952,94 @@ def _object(value, *keys):
 
 
 def _live_check(run_dir, root):
-    """(`unchanged`|`changed`, detail): unchanged only when HEAD is the setup record's
+    """(`unchanged`|`changed`|`unconfirmed`, detail): unchanged only when HEAD is the setup record's
     `head_sha` and every file the head inventory serves from the checkout (`read_path` equal to
-    `path`) still holds its committed bytes (`checkout_changes`). A check that cannot run is a
-    change."""
+    `path`) still passes `checkout_changes`; changed when HEAD moved or such a file is shown not to;
+    unconfirmed when the check could not run or could not read or hash a file and shows no change."""
     fs = _reio._fs_path(run_dir)
     setup, why = _json_object(fs / 'engine-setup.json')
     if setup is None:
-        return 'changed', f'the live check could not run: engine-setup.json is {why}'
+        hint = ', as when setup stopped or was killed before writing it' if why == 'missing' else ''
+        return 'unconfirmed', f'the live check could not run: engine-setup.json is {why}{hint}'
     head_sha = setup.get('head_sha')
     if not (isinstance(head_sha, str) and _OID_RE.fullmatch(head_sha.lower())):
-        return 'changed', f'the live check could not run: engine-setup.json head_sha {head_sha!r} is not a commit ID'
+        return 'unconfirmed', f'the live check could not run: engine-setup.json head_sha {head_sha!r} is not a commit ID'
     proc = _git(['rev-parse', '--verify', '-q', 'HEAD'], root)
     head = proc.stdout.decode('utf-8', 'replace').strip()
     if proc.returncode != 0 or not head:
-        return 'changed', f'the live check could not run: git rev-parse HEAD failed ({_git_failure(proc)})'
+        return 'unconfirmed', f'the live check could not run: git rev-parse HEAD failed ({_git_failure(proc)})'
     if head.lower() != head_sha.lower():
         return 'changed', f'HEAD moved since setup: {head_sha} -> {head}'
     inventory = _object(setup, 'views', 'head', 'inventory')
     if not (isinstance(inventory, str) and inventory):
-        return 'changed', 'the live check could not run: engine-setup.json has no views.head.inventory path'
+        return 'unconfirmed', 'the live check could not run: engine-setup.json has no views.head.inventory path'
     record, why = _json_object(Path(root) / inventory)
     entries = _object(record, 'entries')
     if not isinstance(entries, list):
-        return 'changed', (f'the live check could not run: the head inventory {_shown(inventory)} is '
-                           f'{why or "missing its entries list"}')
+        return 'unconfirmed', (f'the live check could not run: the head inventory {_shown(inventory)} is '
+                               f'{why or "missing its entries list"}')
     files = {}
     for entry in entries:
         if not isinstance(entry, dict):
-            return 'changed', 'the live check could not run: the head inventory holds an entry that is not an object'
+            return 'unconfirmed', 'the live check could not run: the head inventory holds an entry that is not an object'
         kind = entry.get('kind')
         if kind not in _reio.INVENTORY_KINDS:
-            return 'changed', (f'the live check could not run: the head inventory has an entry of unknown '
-                               f'kind {_shown(str(kind))!r}')
+            return 'unconfirmed', (f'the live check could not run: the head inventory has an entry of unknown '
+                                   f'kind {_shown(str(kind))!r}')
         if kind not in ('blob', 'lfs-pointer'):
             continue
         path, read, size, oid = (entry.get(k) for k in ('path', 'read_path', 'size', 'sha'))
         if not (isinstance(path, str) and isinstance(read, str) and type(size) is int and size >= 0
                 and isinstance(oid, str) and _OID_RE.fullmatch(oid.lower())):
-            return 'changed', (f'the live check could not run: the head inventory has a {kind} entry '
-                               f'{_shown(str(path))!r} with no usable read_path, size or sha')
+            return 'unconfirmed', (f'the live check could not run: the head inventory has a {kind} entry '
+                                   f'{_shown(str(path))!r} with no usable read_path, size or sha')
         if read == path:
             files[path] = (size, oid)
     try:
-        changes = _reio.checkout_changes(root, files)
+        compared = _reio.checkout_changes(root, files)
     except ValueError as exc:
-        return 'changed', f'the live check could not run: {exc}'
+        return 'unconfirmed', f'the live check could not run: {exc}'
+    changes = compared.changes
     if not changes:
-        return 'unchanged', f'all {len(files)} files served from the checkout hold their committed bytes'
-    names = sorted(changes)
+        return 'unchanged', f'all {len(files)} files served from the checkout match their blobs'
+    # The shown changes first, so the cut below never hides every one of them.
+    names = sorted(changes, key=lambda p: (p in compared.unconfirmed, p))
     shown = ', '.join(f'{_shown(p)} ({changes[p]})' for p in names[:_SHOWN_CHANGES])
     more = f' and {len(names) - _SHOWN_CHANGES} more, {len(names)} in total' if len(names) > _SHOWN_CHANGES else ''
+    if compared.unconfirmed.issuperset(changes):
+        return 'unconfirmed', f'files served from the checkout could not be checked: {shown}{more}'
     return 'changed', f'files served from the checkout changed since setup: {shown}{more}'
 
 
+def _live_result(outcome, detail):
+    """The {status, detail} a live check reports, with `cause` unless `outcome` is `unchanged`."""
+    result = {'status': 'unchanged' if outcome == 'unchanged' else 'changed',
+              'detail': detail.encode('utf-8', 'backslashreplace').decode('utf-8')}
+    return result if outcome == 'unchanged' else {**result, 'cause': outcome}
+
+
+def _live_notice(result):
+    """`result` with the `notice` for a person that a `changed` status carries."""
+    if result['status'] != 'changed':
+        return result
+    detail = ' '.join(result['detail'].split()).rstrip('.')
+    if result['cause'] == 'changed':
+        text = (f'PRFlow live review stopped: the checkout changed during the review. {detail}. Review agents '
+                'read files from the checkout, so the review cannot be tied to the reviewed commit.')
+    else:
+        text = f'PRFlow live review stopped: the checkout could not be confirmed unchanged. {detail}.'
+    return {**result, 'notice': f'{text} No verdict is given and nothing was restored. Run the review again once '
+                                'editing stops, or run it in copy mode.'}
+
+
 def _settle_live(run_dir, root):
-    """{status, detail} for live run folder `run_dir`. A change LIVE_CHECK_FILE records is kept;
-    one present but unreadable, unparseable or with no `changed`/`unchanged` status is a change;
-    otherwise `_live_check` runs. Every result but a kept one is written there, and one that
-    cannot be written is `changed`."""
+    """{status, detail} for live run folder `run_dir`, a `changed` one with its `cause` (`changed` or
+    `unconfirmed`, `_live_check`'s outcomes) and `notice`. A change LIVE_CHECK_FILE records is kept,
+    `unconfirmed` unless it records the cause `changed`; one present but unreadable, unparseable or with no
+    `changed`/`unchanged` status is an unconfirmed change; otherwise `_live_check` runs. Every result
+    but a kept one is written there with its `seconds`; one that cannot be written reports status
+    `changed`, its cause `unconfirmed` unless the check showed a change."""
+    started = time.perf_counter()
     path = _reio._fs_path(run_dir) / LIVE_CHECK_FILE
     recorded, why = _json_object(path)
     status = _object(recorded, 'status')
@@ -1016,26 +1049,27 @@ def _settle_live(run_dir, root):
             detail = '' if detail is None else json.dumps(detail)
         if not detail.strip():
             detail = f'{LIVE_CHECK_FILE} records a change with no detail'
-        return {'status': 'changed', 'detail': detail.encode('utf-8', 'backslashreplace').decode('utf-8')}
+        return _live_notice(_live_result('changed' if recorded.get('cause') == 'changed' else 'unconfirmed', detail))
     if status == 'unchanged' or why == 'missing':
         try:
-            status, detail = _live_check(run_dir, os.getcwd() if root is None else root)
+            outcome, detail = _live_check(run_dir, os.getcwd() if root is None else root)
         except (OSError, ValueError) as exc:  # a UnicodeError from an odd inventory text included
-            status, detail = 'changed', f'the live check could not run: {exc}'
+            outcome, detail = 'unconfirmed', f'the live check could not run: {exc}'
     else:
-        status, detail = 'changed', (f'{LIVE_CHECK_FILE} is {why}' if why else
-                                     f'{LIVE_CHECK_FILE} has no status of changed or unchanged')
-    result = {'status': status, 'detail': detail.encode('utf-8', 'backslashreplace').decode('utf-8')}
+        outcome, detail = 'unconfirmed', (f'{LIVE_CHECK_FILE} is {why}' if why else
+                                          f'{LIVE_CHECK_FILE} has no status of changed or unchanged')
+    result = _live_result(outcome, detail)
     try:
-        _reio._write_atomic(path, json.dumps(result) + '\n')
+        _reio._write_atomic(path, json.dumps({**result, 'seconds': round(time.perf_counter() - started, 6)}) + '\n')
     except EngineStop as stop:
-        result = {'status': 'changed', 'detail': f'{detail}; the result could not be written: {stop.reason}'}
-    return result
+        result = _live_result('changed' if outcome == 'changed' else 'unconfirmed',
+                              f'{detail}; the result could not be written: {stop.reason}')
+    return _live_notice(result)
 
 
 def cmd_live_check(argv):
     """`live-check --run-dir DIR`, parsed by hand like `views-remove` but taking a folder with no
-    engine-setup.json: prints {status: unchanged|changed|not-live, detail}, exit 0."""
+    engine-setup.json: prints `_settle_live`'s result, or {status: not-live, detail}; exit 0."""
     if len(argv) != 2 or argv[0] != '--run-dir' or not argv[1]:
         return _usage('arguments', 'usage: live-check --run-dir DIR')
     if '<' in argv[1] or '>' in argv[1]:
@@ -1273,7 +1307,8 @@ def cmd_entry_close(args):
                       'reason': 'the live pass cannot be shown to have read the reviewed commit; '
                                 'nothing was restored, merged or graded',
                       'entry': args.entry, 'iteration': n, 'dirty_check': 'unestablished',
-                      'dirty_detail': _shown(settled['detail']), 'restored': []}
+                      'dirty_detail': _shown(settled['detail']), 'restored': [],
+                      'cause': settled['cause'], 'notice': settled['notice']}
             result.update(_remove_views(own))
             _emit(result)
             return 1

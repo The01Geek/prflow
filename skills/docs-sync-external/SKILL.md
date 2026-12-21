@@ -39,14 +39,6 @@ Check the documentation trees before doing anything:
 - If `[[INTERNAL_DOC_LOCATION]]` is empty or absent, there are no internal docs to start from — stop and report that internal docs should be created first (run `/prflow:docs-bootstrap-internal` or `/prflow:docs-sync-internal`).
 - If `[[EXTERNAL_DOC_LOCATION]]` is empty or absent, this is a first-time bootstrap, not an alignment — defer to `/prflow:docs-bootstrap-external` rather than aligning against nothing.
 
-## Execution Model
-
-⚠️ This prompt requires TWO actions:
-1. Provide Status Summary — Structured alignment report for each topic analyzed
-2. Actually Edit Documentation Files — Make real file changes in `[[EXTERNAL_DOC_LOCATION]]`
-
-Both are mandatory. Analysis without file edits is incomplete.
-
 ---
 
 ## Tasks
@@ -172,7 +164,7 @@ Before completing, verify you have:
 - [ ] Determined and recorded the audience (Task 0)
 - [ ] Established the comparison scope and stated it in the Status Summary
 - [ ] Categorized every in-scope topic (Aligned / Outdated / Missing / Internal-only)
-- [ ] Actually edited files — analysis alone is incomplete
+- [ ] Drafted the update for every Outdated or Missing topic, and removed every Internal-only section the external docs held
 - [ ] Registered every page add/move/delete in the navigation manifest, where one exists
 - [ ] Given every procedure page a worked example with expected output
 - [ ] Performed Step 4: verified commands, keys, paths, behavior, each sentence's scope, and links against the code, narrowed or removed what the code does not confirm, and recorded the "Claims verified" list

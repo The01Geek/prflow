@@ -593,12 +593,12 @@ def cmd_export_snapshot(args):
     sys.stdout.write(json.dumps(receipt) + "\n")
 
 
-# Whole-value match only: a text that merely begins with `Review & Fix` must stay unrecognized.
-_REVIEW_FIX_ITERATION_RE = re.compile(r'review & fix \(iteration [0-9]+/[0-9]+\)')
+# Whole-value match only: a text that merely begins with either iteration form must stay unrecognized.
+_REVIEW_FIX_ITERATION_RE = re.compile(r'review & fix \(iteration [0-9]+/[0-9]+\)|re-review [0-9]+/[0-9]+')
 
 
 def _status_key(word: str) -> str:
-    """Lower-case a status word for the vocabulary maps, folding the loop's iteration form onto `review & fix`."""
+    """Lower-case a status word for the vocabulary maps, folding the loop's iteration forms onto `review & fix`."""
     s = word.strip().lower()
     return 'review & fix' if _REVIEW_FIX_ITERATION_RE.fullmatch(s) else s
 
@@ -611,8 +611,8 @@ def _is_recognized_status_word(word: str) -> bool:
 
 def _recognized_status_vocabulary() -> str:
     """Name every recognized status, for the read and write refusals."""
-    return ('/'.join([w.title() for w in _STATUS_TO_PROGRESS_PHASE] + ['Blocked', 'Failed', 'Cancelled'])
-            + ', or Review & Fix (iteration <N>/<M>)')
+    return ('/'.join([w.title().replace(' Due', ' due') for w in _STATUS_TO_PROGRESS_PHASE] + ['Blocked', 'Failed', 'Cancelled'])
+            + ', Review & Fix (iteration <N>/<M>), or Re-review <N>/<M>')
 
 
 def cmd_status(args):
@@ -2291,6 +2291,8 @@ _STATUS_TO_PROGRESS_PHASE = {
     'implementing': 'Implement',
     'reviewing': 'Review',
     'review & fix': 'Review',
+    'evaluating': 'Review',
+    'review due': 'Review',
     'documenting': 'Documentation',
     'complete': 'PR marked ready',
 }
@@ -6436,6 +6438,7 @@ def _has_non_checkpoint_mutation(args) -> bool:
         getattr(args, 'record_reusable_review', None),
         getattr(args, 'adopt_reusable_review', False),
         getattr(args, 'strip_prior_status_marker', False),
+        getattr(args, 'review_due', False),
     ])
 
 
@@ -7390,6 +7393,8 @@ def _apply_mutations(body: str, args, failed_ticks) -> str:
         body = _bind_scope_decisions(body, bind_pr)
 
     # Front-matter mutations.
+    if args.status and getattr(args, 'review_due', False):
+        raise _UpdateError('--review-due and --status are mutually exclusive; pass at most one')
     if args.status:
         clean = _strip_status_glyph(args.status)
         # A text the reads do not recognize, stored here, would make `status` and `intake-triage` exit 1.
@@ -7401,6 +7406,12 @@ def _apply_mutations(body: str, args, failed_ticks) -> str:
         body, n = _STATUS_RE.subn(f'**Status:** {glyph} {clean}', body, count=1)
         if n == 0:
             raise _UpdateError('Status line not found in workpad')
+    # Display only, read from the header above the first section so copied text grants
+    # nothing. Never route this through args.status, whose read-back and label mirror
+    # would add requests and remedies to the note call.
+    if getattr(args, 'review_due', False) and _status_key(
+            _status_word_from_body(_SECTION_RE.split(body, maxsplit=1)[0])) == 'evaluating':
+        body = _STATUS_RE.sub(f'**Status:** {_status_glyph("Review due")} Review due', body, count=1)
     branch_value = args.branch
     if getattr(args, 'branch_from_head', False):
         if args.branch is not None:
@@ -8696,16 +8707,15 @@ def _build_parser():
                         'before any mutation/PATCH (exit 4) if the live workpad '
                         'Status word differs from this value (concurrent status '
                         'change / terminal backstop transition).')
+    u.add_argument('--review-due', action='store_true',
+                   help='Show Status Review due when the fetched Status is '
+                        'Evaluating; else change no Status. Not with --status.')
     u.add_argument('--print-body', action='store_true',
-                   help='Write the patched workpad body to stdout (issue #814). '
-                        'Off by default, because the echo costs a caller the whole '
-                        'workpad body on every call. The replacement verification '
-                        'channel is stderr: the exit code is the success signal, and '
-                        'a short breadcrumb naming the PATCHed comment id (plus the '
-                        'read-back Status value, and a WARNING when it does not match '
-                        'the requested status) confirms the write landed. The '
-                        'volatile-tick-miss path echoes the body regardless, because '
-                        'the caller must re-resolve a checkbox index against it.')
+                   help='Write the patched workpad body to stdout (off by '
+                        'default: it costs the whole body). '
+                        'The volatile-tick-miss path echoes the body regardless, '
+                        'because the caller must re-resolve a checkbox index '
+                        'against it.')
     u.add_argument('--marker', default=None, help=_marker_help)
     u.set_defaults(func=cmd_update)
 

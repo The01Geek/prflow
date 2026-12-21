@@ -71,11 +71,13 @@ The `Status` line carries a glyph and a status word. The glyph tells you the sha
 
 | Glyph | Meaning | Status words |
 | --- | --- | --- |
-| 🚀 | Running | `Setup`, `Discovering`, `Reproducing`, `Planning`, `Implementing`, `Review & Fix` (which can show the review-and-fix iteration, such as `Review & Fix (iteration 2/5)`), `Documenting` |
+| 🚀 | Running | `Setup`, `Discovering`, `Reproducing`, `Planning`, `Implementing`, `Review & Fix` (which can show the review-and-fix iteration, such as `Review & Fix (iteration 2/5)`), `Evaluating` (after a review loop), `Review due` and `Re-review` (such as `Re-review 1/5`, when the run reviews its fixes again), `Documenting` |
 | 🎉 | Finished its configured lifecycle | `Complete` |
 | 👎 | Stopped and needs a person | `Blocked` |
 | 💥 | The run did not reach a normal end | `Failed` |
 | 🛑 | The run was cancelled | `Cancelled` |
+
+A `workpad.py` older than a status word rejects it. When you upgrade, update every copy that reads workpads, a vendored `.prflow/vendor/prflow/` tree included, with or before the copy that writes them. To roll back, stop runs on the newer version first, then repair any workpad left at a newer word with `workpad.py update <issue> --status Reviewing`.
 
 Three of those glyphs — 🚀, 🎉 and 👎 — also appear as a reaction on the comment that started the run, so you can see a run's outcome without opening the workpad. The finished or blocked reaction goes only on a comment the run's GitHub event file names, so a run with no such comment, normally every local run, gets neither; its workpad status still shows the outcome. `Failed` and `Cancelled` are written by a cloud backstop when a run dies or is cancelled, and they have no matching reaction.
 

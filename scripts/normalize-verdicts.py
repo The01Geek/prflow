@@ -19,7 +19,7 @@ derive the rest from it: ``<run-dir>/verdicts/iter-<N>/`` (verdict files), the i
 artifact), the optional inputs file ``<run-dir>/normalize-inputs-iter-<N>.json``,
 ``<run-dir>/engine-setup.json`` and ``<run-dir>/criteria.json``. Paths a verifier reads or
 writes are host-absolute: ``prepare``'s ``items_dir``, each item file's ``head_view``,
-``base_view``, ``diff``, ``criteria_file`` and ``verdict_file``, and a retry's ``item`` and
+``base_view``, ``head_inventory``, ``base_inventory``, ``diff``, ``criteria_file`` and ``verdict_file``, and a retry's ``item`` and
 ``verdict_file``. A relative path joins the working directory, the checkout root the engine runs
 this helper from. Every other path is printed as given. All use ``/`` separators; source
 citations are not rewritten. Each prints one JSON line whose ``status`` is ``ok`` (exit 0), ``error``
@@ -41,6 +41,10 @@ these helper-owned keys, overwriting a generator-supplied value of any of them:
                               here; a re-verification moves only verdict_file)
     head_view, base_view      the source views and their revisions, from engine-setup.json
     head_sha, base_sha, diff
+    source_view, head_inventory, base_inventory, copied_changed
+                              only when the setup record's source_view is live: that mode, each
+                              view's inventory.json and the record's copied_changed; head_view is
+                              then the repository root. A record without source_view is copy mode.
     dependency_sources        the setup record's resolved dependency directories, only when
                               it holds at least one
     grading_rules             the paragraphs of skills/review/verifier-rules/<name>.md the item
@@ -190,7 +194,12 @@ the inventory gives, as ``path`` or ``stored_path``, to more than one repository
 ambiguous: it never passes as ``path`` and, in the head inventory, excludes every such path. An item
 with no string ``source_file``, a finding with no string ``defect_signature.file``, an absent,
 empty or non-string view and a missing or malformed ``inventory.json`` never pass;
-none of them raises. INVALID (only the generated
+none of them raises. In a live run the inventories are the item file's ``head_inventory`` and
+``base_inventory``, an entry is opened at its ``read_path`` under ``head_view``, the repository
+root, and passes only with one, ``_bare_key`` also removes the root and either view folder in
+absolute or repository-relative form, the head inventory's ``harness_renamed`` names count as
+stored names, and a citation naming no head entry exactly names those equal to it ignoring letter
+case. INVALID (only the generated
 claim is wrong) is never stored: it becomes PASS with ``normalized: true``, ``raw_verdict:
 "INVALID"`` and the ``NORMALIZED (wording-only): `` evidence prefix when ``_invalid_blockers``
 names no blocker and the trusted file was not unreadable, and FAIL otherwise, the reason in
@@ -534,8 +543,8 @@ def _process_pair(pair):
 
 
 def run_pairs(pairs):
-    """Grade the pairs ``collect`` derives. A pair's ``views`` is its item file's ``(head_view,
-    base_view)`` tuple; any other value fails the requirement check."""
+    """Grade the pairs ``collect`` derives. A pair's ``views`` is the tuple ``_item_views`` reads from
+    its item file; any other value fails the requirement check."""
     results = []
     needs_retry = []
     severity_defects, read_failed, findings, requirement_miss = {}, {}, {}, {}
@@ -771,28 +780,64 @@ def _tree_removal_unusable():
 
 
 @functools.lru_cache(maxsize=4)
-def _view_names(view):
-    """``<view>/inventory.json``'s entries keyed by ``path``, then by ``stored_path``, a name the
+def _view_names(inventory, live_head=False):
+    """The entries of the view inventory at ``inventory`` keyed by ``path``, then by ``stored_path``, a name the
     entries give to more than one ``path`` keyed to the tuple of those paths; None unless it reads and parses as an object whose ``entries`` is a list of
-    objects each with a string ``path``. Callers never mutate the result."""
+    objects each with a string ``path``. For a live run's head inventory (``live_head``) the names
+    ``harness_renamed`` gives are added the same way, and the result is a ``_FoldedNames``.
+    Callers never mutate the result."""
     try:
-        with open(_view_fs(os.path.join(view, "inventory.json")), encoding="utf-8") as fh:
-            entries = json.load(fh).get("entries")
+        with open(_view_fs(inventory), encoding="utf-8") as fh:
+            record = json.load(fh)
+        entries = record.get("entries")
     except (OSError, ValueError, AttributeError, RecursionError):
         return None
     if not (isinstance(entries, list)
             and all(isinstance(e, dict) and isinstance(e.get("path"), str) for e in entries)):
         return None
     names = {e["path"]: e for e in entries}
-    for e in entries:
-        stored = e.get("stored_path")
+    aliases = [(e.get("stored_path"), e) for e in entries]
+    if live_head and isinstance(record.get("harness_renamed"), dict):
+        aliases += [(stored, names[path]) for path, stored in record["harness_renamed"].items() if path in names]
+    for stored, e in aliases:
         if not isinstance(stored, str):
             continue
         prior = names.setdefault(stored, e)
         paths = prior if isinstance(prior, tuple) else (prior["path"],)
         if e["path"] not in paths:
             names[stored] = paths + (e["path"],)
-    return names
+    return _FoldedNames(names) if live_head else names
+
+
+class _FoldedNames(dict):
+    """``_view_names``' mapping whose ``in`` and ``get`` fall back, for a name it does not hold, to
+    the names equal to it ignoring letter case: one entry, or the tuple of the paths they name."""
+
+    @functools.cached_property
+    def _folded(self):
+        paths = {}
+        for name, entry in self.items():
+            held = entry if isinstance(entry, tuple) else (entry["path"],)
+            paths.setdefault(name.casefold(), {}).update(dict.fromkeys(held))
+        return paths
+
+    def get(self, key, default=None):
+        if super().__contains__(key):
+            return super().get(key)
+        paths = tuple(self._folded.get(key.casefold(), ()))
+        return (super().get(paths[0]) if len(paths) == 1 else paths) if paths else default
+
+    def __contains__(self, key):
+        return self.get(key) is not None
+
+
+def _item_views(value):
+    """The ``views`` a pair carries from its item file ``value``: ``(head_view, base_view)``, with
+    ``(head_inventory, base_inventory)`` after them for a live run; None for an unknown mode."""
+    views, mode = (value.get("head_view"), value.get("base_view")), value.get("source_view", "copy")
+    if mode == "live":
+        return (*views, value.get("head_inventory"), value.get("base_inventory"))
+    return views if mode == "copy" else None
 
 
 def _requirement_miss(present, req, views, source_file, stay_out, cited=None):
@@ -811,23 +856,31 @@ def _requirement_miss(present, req, views, source_file, stay_out, cited=None):
         return "quote is empty"
     if not isinstance(source_file, str):
         return "item has no string source_file"
-    if not (isinstance(views, tuple) and len(views) == 2
+    if not (isinstance(views, tuple) and len(views) in (2, 4)
             and all(isinstance(v, str) and v for v in views)):
         return "item file gives no usable views"
     if os.name == "nt" and _tree_removal_unusable() is not None:
         return f"cannot run: tree_removal.py beside this file is unimportable ({_tree_removal_unusable()})"
+    live = len(views) == 4
+    root, inventories = views[0], views[2:] or [os.path.join(view, "inventory.json") for view in views]
     prefixes = []
-    for view in views:
+    for view in (root, *map(posixpath.dirname, inventories)) if live else views:
         for form in (view.replace("\\", "/").rstrip("/"), _resolved(view)):
             if form and form not in prefixes:
                 prefixes.append(form)
+    if live:
+        # A relative citation names a view folder from the repository root. The root leads both
+        # view folders, so the longest prefix must be tried first.
+        prefixes += [p[len(prefixes[0]) + 1:] for p in prefixes if p.startswith(prefixes[0] + "/")]
+        prefixes = sorted([*prefixes, "."], key=len, reverse=True)
     sides = []
-    for side, view in zip(("head", "base"), views):
-        names = _view_names(view)
+    for side, view, inventory in zip(("head", "base"), views, inventories):
+        names = _view_names(inventory, live and side == "head")
         if names is None:
             return f"{side} view inventory.json unusable"
-        sides.append((side, view, names))
-    head = sides[0][2]
+        # A live read_path joins the repository root, whichever side names it.
+        sides.append((side, root if live else view, names))
+    head, opened = sides[0][2], "read_path" if live else "stored_path"
 
     def repos(text):
         key = _bare_key(text, prefixes)
@@ -850,10 +903,11 @@ def _requirement_miss(present, req, views, source_file, stay_out, cited=None):
             return f"file is absent from the {side} view"
         if isinstance(entry, tuple):
             return f"names {target}, ambiguous in the {side} view between {' and '.join(entry)}"
-        if entry.get("kind") != "blob" or not isinstance(entry.get("stored_path"), str):
-            return f"file is {entry.get('kind')!r} in the {side} view, not a stored blob"
+        if entry.get("kind") != "blob" or not isinstance(entry.get(opened), str):
+            return (f"file is {entry.get('kind')!r} in the {side} view, not a stored blob"
+                    + (" with a read_path" if live else ""))
         try:
-            with open(_view_fs(os.path.join(view, entry["stored_path"])), "rb") as fh:
+            with open(_view_fs(os.path.join(view, entry[opened])), "rb") as fh:
                 raw = fh.read()
         except (OSError, ValueError) as e:
             return f"file is unreadable in the {side} view ({type(e).__name__}: {e})"
@@ -1017,12 +1071,12 @@ _REJECTED = 'Finding rejected "'
 PR_ABSENT = object()
 _ITEM_STATE_KEYS = ("grading_rules", "disclosed", "criteria_file", "retried", "dispute",
                     "delivery", "delivery_answer", "delivery_file_only", "rejections",
-                    "dependency_sources")
+                    "dependency_sources", "source_view", "head_inventory", "base_inventory", "copied_changed")
 
 
 def _artifact_fields(value, verdict_file):
     out = dict(value)
-    for key in ("head_view", "base_view", "diff", "criteria_file"):
+    for key in ("head_view", "base_view", "head_inventory", "base_inventory", "diff", "criteria_file"):
         if isinstance(out.get(key), str) and out[key]:
             out[key] = _artifact_path(out[key])
     out["verdict_file"] = _artifact_path(verdict_file)
@@ -1119,6 +1173,21 @@ def _setup_fields(lay):
         if not (isinstance(where, str) and where and isinstance(rev, str) and rev):
             raise _Refusal("error", "setup_record_unusable", f"views.{slot} lacks a dir and a revision")
         keys[f"{slot}_view"], keys[f"{slot}_sha"] = where, rev
+    mode = record.get("source_view", "copy")
+    if mode not in ("live", "copy"):
+        raise _Refusal("error", "setup_record_unusable", f"source_view is {json.dumps(mode)[:80]}, neither live nor copy")
+    if mode == "live":
+        for slot in ("head", "base"):
+            inventory = views[slot].get("inventory")
+            if not (isinstance(inventory, str) and inventory):
+                raise _Refusal("error", "setup_record_unusable", f"live views.{slot} lacks an inventory path")
+            keys[f"{slot}_inventory"] = inventory
+        if not isinstance(record.get("copied_changed"), dict):
+            raise _Refusal("error", "setup_record_unusable", "live record lacks copied_changed")
+        if keys["head_view"] != ".":
+            raise _Refusal("error", "setup_record_unusable", "live views.head.dir is not the repository root (.)")
+        keys["head_view"] = os.getcwd()  # _artifact_path(".") would end in "/."
+        keys.update(source_view=mode, copied_changed=record["copied_changed"])
     diff = record.get("diff_path")
     if not (isinstance(diff, str) and diff):
         raise _Refusal("error", "setup_record_unusable", "diff_path is not a non-empty string")
@@ -1639,7 +1708,7 @@ def collect(checklist_file):
         key = item_id if isinstance(item_id, str) else None
         state = _item_state(lay, key, warnings)
         value = state["value"] or {}
-        pair = {"item": item, "views": (value.get("head_view"), value.get("base_view"))}
+        pair = {"item": item, "views": _item_views(value)}
         reply = replies.get(key) if key is not None else None
         if key in replies and not (isinstance(reply, str) and reply):
             warnings.append(f"response_text[{key!r}]: " + ("empty string" if reply == "" else

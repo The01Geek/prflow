@@ -99,7 +99,7 @@ runs:
       run: |
         set -euo pipefail
         if [ ! -f "$GITHUB_ACTION_PATH/project.sh" ] || [ ! -r "$GITHUB_ACTION_PATH/project.sh" ]; then
-          echo "::error::Shared config projection is missing or unreadable. Run install.sh --apply; if it leaves a .github/actions/read-project-config.prflow-new directory, merge that directory into the installed action, including project.sh."
+          echo "::error::Shared config projection is missing or unreadable. Run install.sh --apply; if it leaves a .github/actions/read-project-config.prflow-new directory, merge that directory into the installed action, including project.sh. If it leaves no sidecar because that version was already offered, remove '.github/actions/read-project-config' from 'offered' in .prflow/install-manifest.json (keep the file valid JSON) and apply again."
           exit 1
         fi
         bash "$GITHUB_ACTION_PATH/project.sh"

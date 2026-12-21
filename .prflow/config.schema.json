@@ -22,7 +22,7 @@
     },
     "prflow_version": {
       "type": "string",
-      "description": "Git ref (tag, branch, or commit SHA) of the plugin repository (see prflow_repo) that the cloud-tier workflows fetch the plugin from at runtime (the vendor-plugin composite action's fetch branch \u2014 i.e. a thin install where the plugin tree is NOT committed). install.sh pins this to the commit it installed from (when no jq/node/python3 is available at install time it stays empty and you must set it by hand). Bump it to update. Ignored when the plugin is committed into .prflow/vendor/prflow/ (DEVFLOW_VENDOR=1). Empty by default on purpose: the fetch branch fails loud on an empty ref rather than silently tracking mutable main, so an un-pinned thin install is caught instead of drifting.",
+      "description": "Git ref (tag, branch, or commit SHA) of the plugin repository (see prflow_repo) that the cloud-tier workflows fetch the plugin from at runtime (the vendor-plugin composite action's fetch branch \u2014 i.e. a thin install where the plugin tree is NOT committed). install.sh pins this to the commit or ref it installed from (when no jq/python3 is available at install time it stays empty and you must set it by hand). Bump it to update. Ignored when the plugin is committed into .prflow/vendor/prflow/ (DEVFLOW_VENDOR=1). Empty by default on purpose: the fetch branch fails loud on an empty ref rather than silently tracking mutable main, so an un-pinned thin install is caught instead of drifting.",
       "default": ""
     },
     "prflow_repo": {
@@ -72,12 +72,12 @@
     },
     "status_labels": {
       "type": "object",
-      "description": "Mirror the /prflow:implement run status onto managed GitHub labels on the issue and its open PR (issue #2117), so a maintainer sees a stalled or finished run from the issue/PR LIST without opening the workpad comment. Three managed labels track the workpad Status: PRFlow:Implementing (a run is in progress), PRFlow:Stuck (a run stopped and needs attention), PRFlow:Complete (a run finished). The labels are a derived mirror of the workpad Status, which stays the source of truth, and are applied best-effort by scripts/workpad.py after each status write (including the ones written after the agent has stopped) and after each --pr-link write that records the PR link — taking the PR number from the link value's /pull/<digits> segment (else a #<digits>), so the pull request carries its label from the moment the run links it rather than only once the next status write resolves the open PR by lookup. ON by default.",
+      "description": "Mirror the /prflow:implement run status onto managed GitHub labels on the issue and its open PR (issue #2117), so a maintainer sees a stalled or finished run from the issue/PR LIST without opening the workpad comment. Three managed labels track the workpad Status: PRFlow:Implementing (a run is in progress), PRFlow:Stuck (a run stopped and needs attention), PRFlow:Complete (a run finished). The labels are a derived mirror of the workpad Status, which stays the source of truth, and are applied best-effort by scripts/workpad.py after each status write other than a --review-due display change (including the ones written after the agent has stopped) and after each --pr-link write that records the PR link — taking the PR number from the link value's /pull/<digits> segment (else a #<digits>), so the pull request carries its label from the moment the run links it rather than only once the next status write resolves the open PR by lookup. ON by default.",
       "additionalProperties": true,
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Whether the status-label mirror is active. true (the default) keeps the managed labels in sync on every status change and on every --pr-link write that records the PR link; set to an explicit JSON false (or the JSON string \"false\") to turn the whole feature off, keeping exactly today's no-label behaviour. Read directly from the checked-out working-tree config in Python (mirroring scripts/workpad.py's workpad_marker read), NOT via config-get.sh: only the JSON boolean false and the JSON string \"false\" disable it; every other shape — a missing key, a missing/unreadable/unparseable config file, an empty string, a number, an array, an object — leaves the feature enabled (the truthy-default direction).",
+          "description": "Whether the status-label mirror is active. true (the default) keeps the managed labels in sync on every status change other than a --review-due display change and on every --pr-link write that records the PR link; set to an explicit JSON false (or the JSON string \"false\") to turn the whole feature off, keeping exactly today's no-label behaviour. Read directly from the checked-out working-tree config in Python (mirroring scripts/workpad.py's workpad_marker read), NOT via config-get.sh: only the JSON boolean false and the JSON string \"false\" disable it; every other shape — a missing key, a missing/unreadable/unparseable config file, an empty string, a number, an array, an object — leaves the feature enabled (the truthy-default direction).",
           "default": true
         }
       }
@@ -349,6 +349,14 @@
           },
           "description": "Glob patterns (non-recursive; a relative one against the repository root) for directories holding installed third-party library source, such as a Python site-packages, a PHP vendor/ or a JavaScript node_modules/ directory. The checklist verifier may read a library's source there when a claim depends on how that library behaves; it still runs nothing. Read only from the reviewed base commit's .prflow/config.json, so a change takes effect on reviews whose base already contains it. A pattern cannot contain a comma, and a wildcard does not match a name starting with a dot. A directory the reviewed head or base commit tracks, or tracks a file under, is dropped, letter case ignored. The default, an empty list, gives the verifier no dependency directories.",
           "default": []
+        },
+        "source_view": {
+          "type": "string",
+          "enum": [
+            "live",
+            "copy"
+          ],
+          "description": "How the review engine's agents read source files. 'live' reads files from the checkout and copies only those that differ from the reviewed commits; 'copy' copies both compared versions first. Read only from the reviewed base commit's .prflow/config.json, so a change takes effect on reviews whose base already contains it. Unset means copy. A --live or --copy flag on /prflow:review or /prflow:review-and-fix overrides it; /prflow:implement has no flag."
         },
         "stale_prose": {
           "type": "object",

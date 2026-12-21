@@ -22,16 +22,16 @@ The installer is review-first on an update: it previews by default, and it never
     Download the newer installer and pass the same new tag as the payload.
 
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/The01Geek/prflow/v2.73.0/install.sh -o devflow-install.sh
+    curl -fsSL https://raw.githubusercontent.com/The01Geek/prflow/v2.74.0/install.sh -o devflow-install.sh
     # read devflow-install.sh, then:
-    DEVFLOW_REF=v2.73.0 bash devflow-install.sh
+    DEVFLOW_REF=v2.74.0 bash devflow-install.sh
     ```
 
     On an existing installation this runs in dry-run mode. It does not intentionally change your repository, though it can create temporary files, and it does execute the script you downloaded. Read that file before you run it.
   </Step>
   <Step title="Apply It">
     ```bash
-    DEVFLOW_REF=v2.73.0 bash devflow-install.sh --apply
+    DEVFLOW_REF=v2.74.0 bash devflow-install.sh --apply
     ```
 
     This refreshes the managed workflows, the composite actions and the configuration schema. It backfills newly added configuration keys and preserves the values and arrays you already set.
@@ -56,7 +56,9 @@ The installer records a digest for each file it manages, in `.prflow/install-man
 | Modified locally | Preserves your version. |
 | No verifiable recorded digest | Preserves your version. |
 
-Whenever it preserves your version, it writes the proposed replacement beside it as `<path>.prflow-new`.
+Whenever it reports a file as `PRESERVED`, it writes the proposed replacement beside it as `<path>.prflow-new`.
+
+A file reported as `resolved` keeps your version because an earlier update already offered the same new version. To be offered that version again, remove the file's entry from `offered` in `.prflow/install-manifest.json`, keep the file valid JSON, and re-run the installer in apply mode.
 
 <Steps>
   <Step title="Compare Each Sidecar">
@@ -99,6 +101,28 @@ A current example makes the risk concrete. The skills that read `.prflow/skill-e
 <Note>
   In a vendored install, `prflow_version` is ignored — the committed `.prflow/vendor/prflow/` tree supplies the runtime, so update that tree instead. To keep the ignored pin from drifting silently, each cloud run now compares the committed copy's version against `prflow_version` and annotates the drift: a `::warning::` when `prflow_version` is an exact three-part semver tag (`v<x.y.z>`) that does not match the committed version, and a `::notice::` for any other `prflow_version` — a branch, a SHA, a partial or non-standard semver ref (`v1.2`, `v2.45.0-rc1`), or empty (or the committed `plugin.json` is unreadable). The check is advisory only — it never changes which copy runs. An apply run that finds a git-tracked `.prflow/vendor/prflow/` treats the repository as vendor mode automatically: it replaces the committed tree with the fetched release's plugin files, keeps `/vendor/` out of `.prflow/.gitignore`, and logs how to switch to a thin install — so CI stops running the old plugin after an upgrade.
 </Note>
+
+### Return a Pin to the Installer
+
+If `prflow_version` holds a broken value, or one you set by hand and no longer want to manage, let the installer set it again:
+
+<Steps>
+  <Step title="Empty the Pin">
+    Note the current value, then set `prflow_version` to `""` in `.prflow/config.json`. Do not commit yet.
+  </Step>
+  <Step title="Run Initialization Again">
+    Run `/prflow:init` with a published PRFlow build: one whose release tag exists in the repository your cloud runs fetch PRFlow from.
+  </Step>
+  <Step title="Commit Only After the Cloud Install Succeeded">
+    Commit `.prflow/config.json` and `.prflow/install-manifest.json` together. If the cloud install was skipped, did not run or failed, or if `prflow_version` is still empty, put the previous pin back before you commit.
+  </Step>
+</Steps>
+
+<Warning>
+  A committed empty pin stops every cloud run that fetches the plugin.
+</Warning>
+
+[Initialization](/docs/getting-started/initialization) can look up the build's release tag before it installs the cloud files. The result of that lookup does not change which pins the installer keeps and which it re-stamps.
 
 ## After the Update
 

@@ -52,7 +52,7 @@ jobs:
           PROJECTION_CONTRACT: ${{ steps.extract.outputs.projection_contract }}
         run: |
           if [ "$PROJECTION_CONTRACT" != "1" ]; then
-            echo "::error::The installed read-project-config action does not support trigger-time projection. Run install.sh --apply; if it leaves a .github/actions/read-project-config.prflow-new directory, merge that directory into the installed action."
+            echo "::error::The installed read-project-config action does not support trigger-time projection. Run install.sh --apply; if it leaves a .github/actions/read-project-config.prflow-new directory, merge that directory into the installed action. If it leaves no sidecar because that version was already offered, remove '.github/actions/read-project-config' from 'offered' in .prflow/install-manifest.json (keep the file valid JSON) and apply again."
             exit 1
           fi
 
@@ -92,8 +92,8 @@ jobs:
           emit false  # fail-OPEN default: manual review proceeds unless we prove auto is in-flight
 
           # Route body detection through the SAME shared standalone-command
-          # detector the resolver uses (vendored above), so the trigger gate and
-          # this matcher cannot drift (#321).
+          # detector the `gate` job's resolve step uses (vendored above), so that
+          # step and this matcher cannot drift (#321).
           # The detector is markdown-aware and fires only on a command that is
           # the sole content of its own line; it emits `command=<token>` on
           # stdout. First-match-wins is preserved by the detector's
@@ -162,7 +162,7 @@ jobs:
             exit 0
           fi
 
-          # Signal 1: an in-flight `Devflow Review` check (the retained tier's) on THIS exact HEAD.
+          # Signal 1: an in-flight `Devflow Review` check (the withheld tier's) on THIS exact HEAD.
           # A query failure stays fail-open (IC=0 → not suppressed) but is
           # surfaced as a ::warning:: so a permanently-failing signal is
           # distinguishable from "no auto run existed".
@@ -2290,6 +2290,13 @@ jobs:
           DEVFLOW_RUN_PROFILE=""
           if [ -f "$FLOOR" ]; then
             COST_FILE="${RUNNER_TEMP:-/tmp}/devflow-harness-cost-$$.json"
+            # Keep the status inside the capture: a capture ending in newlines loses them, so
+            # blank-line output would be reported as no output.
+            FLOOR_OUT="$(bash "$FLOOR" "${EXECUTION_FILE:-}" "${DEVFLOW_COMMAND:-}" "${DEVFLOW_CANDIDATE_NUMBER:-}" "$COST_FILE"; echo ":$?")"
+            FLOOR_RC="${FLOOR_OUT##*:}"; FLOOR_OUT="${FLOOR_OUT%:*}"
+            if [ "$FLOOR_RC" -ne 0 ] || [ -z "$FLOOR_OUT" ]; then
+              echo "::warning::harness cost floor: $FLOOR exited with status $FLOOR_RC and printed ${#FLOOR_OUT} characters (expected status 0 and some output); this step continues with whatever it produced"
+            fi
             # The glue prints four KEY='value' lines (PR, class, issue number, no-PR
             # reason), writes the cost JSON to $COST_FILE and sends its breadcrumbs to the
             # step log. Parse the lines, never eval them: only these four names are set and
@@ -2300,7 +2307,7 @@ jobs:
                 DEVFLOW_EXECUTION_PR|DEVFLOW_COMMAND_CLASS|DEVFLOW_ISSUE_NUMBER|DEVFLOW_NO_PR_REASON)
                   printf -v "$FLOOR_KEY" '%s' "$FLOOR_VAL" ;;
               esac
-            done <<< "$(bash "$FLOOR" "${EXECUTION_FILE:-}" "${DEVFLOW_COMMAND:-}" "${DEVFLOW_CANDIDATE_NUMBER:-}" "$COST_FILE")"
+            done <<< "$FLOOR_OUT"
             [ -s "$COST_FILE" ] && DEVFLOW_EXECUTION_COST="$(cat "$COST_FILE")"
             rm -f "$COST_FILE"
           else

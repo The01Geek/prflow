@@ -30,7 +30,7 @@ Configure the repository defaults, authorization rules and shared behavior used 
   | **Setting** | **Type and accepted values** | **Fallback or scaffold** | **Tier and security note** | **Example** |
   | --- | --- | --- | --- | --- |
   | `$schema` | String path or URL | Scaffold: `./config.schema.json` | Editor only. It is ignored at runtime. | `"$schema": "./config.schema.json"` |
-  | `prflow_version` | String tag, branch or commit SHA | Scaffold: empty; installer normally stamps a commit SHA | Thin cloud installs only. An empty runtime pin fails rather than tracking `main`. Vendored mode ignores it. | `"prflow_version": "v2.31.31"` |
+  | `prflow_version` | String tag, branch or commit SHA | Scaffold: empty; the installer can stamp a commit SHA or a release tag | Thin cloud installs only. An empty runtime pin fails rather than tracking `main`. Vendored mode ignores it. | `"prflow_version": "v2.31.31"` |
   | `prflow.workpad_marker` | Nonempty string marker | `<!-- prflow:workpad -->` | Implementation state and self-trigger guard. Changing it can make older workpads undiscoverable. | `"workpad_marker": "<!-- prflow:workpad -->"` |
   | `workflows.prflow-review` | Boolean | Scaffold: `false` | **Retained legacy setting.** It enables nothing in a fresh install because the automatic-review files are not shipped. Existing installations that retained those files remain exposed to their documented defects. | `"prflow-review": false` |
 

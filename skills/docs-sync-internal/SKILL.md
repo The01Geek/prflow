@@ -46,12 +46,6 @@ Every **behavior change** on the current branch must be reflected in the documen
 
 ## Execution Model
 
-⚠️ This prompt requires you to perform TWO distinct actions:
-1. Provide Analysis Output - A markdown-formatted report of your findings
-2. Actually Edit Documentation Files - Make real file changes to fix the issues you identified
-
-Both actions are mandatory. If you only provide analysis without making file edits, the task is incomplete.
-
 Search form: the Grep tool, else `git grep --untracked -nP -e '<pattern>' -- :/`, escaping a literal's regex metacharacters; single-quote each pattern, never double-quote it, writing a `'` it needs as `'\''` after that escaping.
 
 ---
@@ -172,7 +166,7 @@ Make output scannable using bullet points, numbered lists, and clear headings.
 
 ## Workflow Steps
 
-⚠️ Clear the Bootstrap boundary above first, then ALWAYS perform all five steps. Step 5 (verify-against-code) is non-negotiable — skipping it is the single most common cause of inaccurate doc updates.
+⚠️ Clear the Bootstrap boundary above first, then perform all five steps. Step 5 (verify-against-code) is non-negotiable — skipping it is the single most common cause of inaccurate doc updates.
 
 Step 1: Run Git Diff
 Resolve the configured base branch by printing it, then substituting the printed value as a literal:
@@ -206,9 +200,7 @@ Create markdown-formatted report listing:
 - **Public-doc impact** list: one line per user-visible behavior change on the branch (a changed command, output, setting, or workflow a user would notice), or the explicit line "Public-doc impact: none" — the external documentation step consumes this list as its comparison scope, and an omitted list is indistinguishable from an empty one
 - Summary: Behavior changes found vs. documentation pages added/corrected (explain any difference)
 
-Step 4: Make Actual File Edits
-⚠️ MANDATORY - do not skip this step
-
+Step 4: Make the Edits Step 2 Calls For
 Edit files in `[[INTERNAL_DOC_LOCATION]]`, routing every write through the Structure Contract:
 - ADD documentation: For new behavior, write it on the owning page; create a new page only when no existing page owns the topic, place it per the taxonomy, and register it in `index.md` in the same pass
 - CORRECT documentation: For changed behavior, rewrite the owning page's affected sentences in place so the page describes only the current behavior
@@ -245,7 +237,6 @@ Before completing, verify you have:
 - [ ] Determined the owning page and action (add / correct in place / none) for each behavior change
 - [ ] Provided markdown-formatted analysis output listing ALL behavior changes and their documentation status
 - [ ] Recorded the **Public-doc impact** list (or its explicit "Public-doc impact: none" line) in the analysis output
-- [ ] Actually edited documentation files so every owning page describes current behavior
 - [ ] Ran the pinned-path guard before any rename/move/delete, and flagged any touched page over the size ceiling
 - [ ] Verified documentation updates are proportional to code change scope
 - [ ] **Performed Step 5: re-opened the source for every factual claim added/changed (file paths, symbol names, counts, enumerations, universal claims, "remaining" lists, described behavior), corrected any mismatch, propagated corrected counts everywhere they appear, removed hard-coded line numbers, and checked for duplicated blocks**

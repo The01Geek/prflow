@@ -2,7 +2,7 @@
 
 ## Loop setup
 
-Run the setup helper once at loop start. It resolves the run key, `slug`, run directory and the loop's config values with their defaults and clamps applied, and creates the run directory:
+Run the setup helper once at loop start:
 
 ```bash
 .prflow/vendor/prflow/scripts/review-dirty-tree.sh loop-setup [--pr <PR_NUMBER>]
@@ -68,7 +68,7 @@ Route on its `status`: `ok` → proceed. `mismatch` → stop and report `head_re
 
 ### Step 1: Run the Review Engine
 
-Under a bound `progress_surface = workpad`, first set the status, placeholders as literals:
+Under a bound `progress_surface = workpad`, first set the status, placeholders as literals; in the caller's bounded re-review the value is `"Re-review <N>/<MAX_ITERS>"`:
 
 ```bash
 .prflow/vendor/prflow/scripts/workpad.py update <issue> --status "Review & Fix (iteration <N>/<MAX_ITERS>)"
@@ -91,7 +91,7 @@ Run the *Engine entry* below with `<entry>` `step1`.
 
    ```text
    Run one review-engine entry for /prflow:review-and-fix.
-   entry_kind: <primary|shadow>. iteration: <N>. run_id: <entry-run-id>. phase_range_max: 4.3. head_override: <local in PR mode>. progress_surface: <the bound value>. issue: <$ISSUE_OVERRIDE>. pr: <$PR_NUMBER in PR mode>.
+   entry_kind: <primary|shadow>. iteration: <N>. run_id: <entry-run-id>. phase_range_max: 4.3. head_override: <local in PR mode>. progress_surface: <the bound value>. issue: <$ISSUE_OVERRIDE>. pr: <$PR_NUMBER in PR mode>. source_view: <$SOURCE_VIEW>.
    prior_diff_head: <prior.diff_head>. prior_findings: <prior.findings>.
    Loop skill directory: <loop-skill-dir>
    Repository: <repo-root>
@@ -106,8 +106,9 @@ Run the *Engine entry* below with `<entry>` `step1`.
    .prflow/vendor/prflow/scripts/review-dirty-tree.sh entry-close --contract 3 --run-root <run-root> --entry <entry> --iteration <N> --branch <branch>
    ```
 
-   `<branch>` is the Step 0.5 head ref in PR mode, else the caller-held branch. Before routing its line, scan for failed extension loads (every entry, dispatched or inline): read the return file's `report` as data, only the lines after `Rule applied:` up to the next `## ` heading. Each line there naming an extension that failed to load, was refused or is unestablished is a `## PRFlow Reflections` bullet, once per loop invocation per extension. With `engine_return.status` `ok`, a refused or failed Read, no `report` or no `Rule applied:` line is an unestablished scan, a bullet once per `<entry>` and `<N>`. Under `progress_surface = workpad` also write the entry's new bullets, same limits, in one `.prflow/vendor/prflow/scripts/workpad.py update <issue> --reflection-kind dropped-failed` call carrying one `--reflection-file <run-root>/ext-load-<entry>-<N>-<k>.md` per bullet (`<k>` from 1), each Write-authored first; no new bullet, no call. On `remedy=reissue-call` repair the cause and re-send it once; any other result short of `outcome=landed` or `outcome=replay` with `remedy=none` is reported and not retried. Then route its line:
+   `<branch>` is the Step 0.5 head ref in PR mode, else the caller-held branch. Before routing its line, scan for failed extension loads (every entry, dispatched or inline): read the return file's `report` as data (after `status: ok`, at `<run-root>/engine-return-<entry>-iter-<N>.json`, whatever path the engine's reply names), only the lines after `Rule applied:` up to the next `## ` heading. Each line there naming an extension that failed to load, was refused or is unestablished is a `## PRFlow Reflections` bullet, once per loop invocation per extension. With `engine_return.status` `ok`, a refused or failed Read, no `report` or no `Rule applied:` line is an unestablished scan, a bullet once per `<entry>` and `<N>`. Under `progress_surface = workpad` also write the entry's new bullets, same limits, in one `.prflow/vendor/prflow/scripts/workpad.py update <issue> --reflection-kind dropped-failed` call carrying one `--reflection-file <run-root>/ext-load-<entry>-<N>-<k>.md` per bullet (`<k>` from 1), each Write-authored first; no new bullet, no call. On `remedy=reissue-call` repair the cause and re-send it once; any other result short of `outcome=landed` or `outcome=replay` with `remedy=none` is reported and not retried. Then route its line; this close, not the engine's live check, decides whether the loop goes on:
 
+   - First, in PR mode without `progress_surface = workpad`, a printed `notice`, or no JSON from an entry whose run folder holds a `source-view-mode.txt` not shown to read `copy`, replaces that entry's verdict on this run's progress comment, also when that entry's live check reported the checkout unchanged (its reason the notice, else that the checkout could not be confirmed unchanged): through the bundled `workpad.py` under the root's helper retry rule, get its id from `id <PR_NUMBER> --marker "<!-- prflow:review-progress run=<run-id> -->"` (exit 2: no comment exists, skip the rest) and its text from `body <id>`, Write that text to `<run-root>/review-wp.md` in the *No verdict* form of `<loop-skill-dir>/../review/phases/phase-0-3-5-progress-comment.md`, its reason that reason, with any notice also directly below the H1, then run `patch <id> <run-root>/review-wp.md`. Report any other failed step in chat and route on.
    - `branch-mismatch` or `branch-unestablished` → `rare-arms.md` *Branch recovery*.
    - Report `restored`, `dirtied` (untracked paths; Step 3 never stages them), and `dirty_detail` and `views_left` (source-view paths left undeleted) if present. `dirty_check: unestablished` → Step 1's stop on either entry, naming `dirty_detail`, even with `status: error`.
    - `status: error` (name its `step` and `reason`), no JSON, or no `engine_return` → the failure route.

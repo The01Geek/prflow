@@ -5,6 +5,8 @@ description: "Override the model and iteration participation of individual revie
 
 Tune individual review passes only when your results show a clear reason to do so. PRFlow can apply a model override to each reviewer request. A per-agent `effort` is accepted but ignored: every review agent runs at Claude Code's default subagent effort, which is the session effort for an agent on the session's model.
 
+Review agents read source files in live or copy mode; [Source Views](/docs/configuration/review#source-views) explains both.
+
 `prflow_review.agent_overrides` is an object. It accepts a `default` entry and these canonical agent keys:
 
 - `prflow:checklist-generator`.

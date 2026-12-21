@@ -82,6 +82,7 @@ A name containing `<name>`, such as `providers.<name>.auth`, means you choose th
 | `prflow_review.live_progress_comment_enabled` | [Review](/docs/configuration/review) | Whether a run keeps a live progress comment. |
 | `prflow_review.require_ci_green` | [Review](/docs/configuration/review) | Removed (issue #2071) from the shipped schema/example; stripped from a consumer config on the next installer apply. |
 | `prflow_review.require_up_to_date` | [Review](/docs/configuration/review) | Removed (issue #2071) from the shipped schema/example; stripped from a consumer config on the next installer apply. |
+| `prflow_review.source_view` | [Review](/docs/configuration/review) | Whether review agents read the checkout directly (`live`) or copies (`copy`, the default); see [Source Views](/docs/configuration/review#source-views). |
 | `prflow_review.stale_prose.enabled` | [Review](/docs/configuration/review) | Deprecated and ignored. |
 | `prflow_review.stale_prose.severity` | [Review](/docs/configuration/review) | Deprecated and ignored. |
 | `prflow_review.stall_backstop.enabled` | [Review](/docs/configuration/review) | Whether the live no-verdict stall backstop is enabled (retained; not part of the removed tier). |

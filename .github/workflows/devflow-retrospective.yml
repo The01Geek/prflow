@@ -131,9 +131,8 @@ jobs:
       actions: read
       checks: read # fetch-pr-context.sh reads commits/*/check-runs (the retrospective scan's CI-context reads)
     env:
-      # Authorize the Stop-hook --persist telemetry PUSH on this WRITABLE tier
-      # (issue #469). Job-level so it reaches the Stop-hook subprocess claude-code-action
-      # spawns. Kept in sync with the sibling claude jobs.
+      # Keep this at job scope: the agent session itself saves the learnings store, and
+      # without this value in its environment that save pushes nothing (issue #469).
       DEVFLOW_TELEMETRY_PUSH: '1'
     steps:
       # Mint a workflow-capable App installation token (Contents + Workflows write) so

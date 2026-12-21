@@ -28,7 +28,7 @@
     },
     "implement-workflow": {
       "path": ".github/workflows/devflow-implement.yml",
-      "digest": "sha256:e602f74f46ed097fdd087ebd844f7208dc465a72fed02018228dda0baafdc0c1"
+      "digest": "sha256:71010d940bc602b6b5812abcb52b4da5e1248e21905d289e9a249bb614f8c8da"
     }
   }
 }
