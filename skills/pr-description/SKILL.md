@@ -75,7 +75,7 @@ Route on the exit status, stdout and stderr in the tool result:
 
 Pull post-merge acceptance criteria from the /prflow:implement workpad: `/prflow:implement` tags each criterion verifiable only after merge with a trailing `(post-merge)` marker, and the PR body lists them so the merger can tick them off after deploy.
 
-Workpad lookup. With no issue number available (from `$ARGUMENTS` or extracted from the existing PR body via `(?i)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)` — mirroring GitHub's own case-insensitive closes-keyword detection), the outcome is `no-issue` and no call runs. Otherwise emit this plain call, the number substituted as a literal:
+Workpad lookup. The issue number is the one `$ARGUMENTS` supplies, else the first match of `(?i)(?<![A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]+#(\d+)` in the existing PR body. With neither, the outcome is `no-issue` and no call runs. Otherwise emit this plain call, the number substituted as a literal:
 
 ```bash
 .prflow/vendor/prflow/scripts/workpad.py body --issue <issue-number>

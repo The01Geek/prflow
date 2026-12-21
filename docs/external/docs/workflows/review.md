@@ -17,7 +17,7 @@ It never changes the reviewed tree. The result is a report with a verdict, or a 
     /prflow:review 123
     ```
 
-    Omit the number to review the current branch against the configured base branch. Add `--issue N` to check the change against a specific issue's acceptance criteria.
+    Omit the number to review the current branch against the configured base branch. Add `--issue N` to check the change against a specific issue's acceptance criteria. Add `--live` or `--copy` to choose how review agents read source files for this run; without either, the [source view](/docs/configuration/review#source-views) setting decides.
 
     On the cloud tier, comment on the pull request's Conversation tab with the bare command:
 

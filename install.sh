@@ -14,8 +14,8 @@
 #                                     to tell an untouched artifact from a hand-edited
 #                                     one (see UPGRADING below)
 #   - .prflow/config.json            scaffolded from the template ONLY if absent;
-#                                     prflow_version pinned to the installed commit
-#                                     (unless already hand-pinned to a non-SHA value)
+#                                     prflow_version pinned to the installed commit or ref
+#                                     (set_config_version decides when)
 #   - .prflow/config.schema.json     refreshed every run (editor autocomplete)
 #   - .prflow/.gitignore             scoped ignore for ephemeral tmp/ scratch
 #                                     (created if absent; keeps config.json +
@@ -61,9 +61,18 @@
 #   - different from the recorded digest    -> locally MODIFIED -> PRESERVED, and the
 #                                              new version is written beside it as
 #                                              `<file>.prflow-new` for you to merge;
+#                                              a computable upstream digest is recorded
+#                                              under `offered` when the manifest is
+#                                              written, and a later run offering
+#                                              the same bytes to a file still differing
+#                                              from them and its baseline logs
+#                                              `resolved:` (see install_managed).
+#                                              Remove the file's `offered` entry and
+#                                              re-apply to have it offered again;
 #   - no recorded digest (an installation predating the manifest, or a skipped-version
-#     jump) -> provenance UNVERIFIED -> preserved the same way, unless the bytes already
-#     equal the new version, in which case nothing changes and the digest is recorded;
+#     jump) -> provenance UNVERIFIED -> preserved and recorded under `offered` the same way, unless
+#     the bytes already equal the new version, in which case nothing changes and the
+#     digest is recorded;
 #   - your file's CURRENT bytes cannot be digested -> provenance UNESTABLISHED ->
 #     preserved the same way. TWO different situations reach this, and only the first
 #     one is global:
@@ -87,8 +96,8 @@
 # which `.prflow/.gitignore` cannot reach — its patterns are relative to `.prflow/`.
 # So a later `git add -A` would commit it, and the installer appends a
 # standing ignore rule for the sidecar suffix to the repository-root `.gitignore`
-# (issue #970). It has to be standing rather than a cleanup: keeping your own version
-# means leaving the sidecar in place indefinitely.
+# (issue #970). It has to be standing rather than a cleanup: a sidecar you keep stays
+# until you delete it.
 #
 # Usage, from the root of your repo. Download-read-run is the documented form:
 # fetch this file at a PINNED ref — a release tag (vN.N.N), or a commit
@@ -153,6 +162,46 @@ devflow_files_match_crlf_insensitive() {
   [ "$(devflow_strip_cr "$_a")" = "$(devflow_strip_cr "$_b")" ]
 }
 
+# Read string key $2 of config $1. DEVFLOW_CFG_VALUE gets the value, DEVFLOW_CFG_BACKEND the
+# tool that read it (jq or python3, empty when the read failed) and DEVFLOW_CFG_JQ the
+# selected jq. Only null/false count as absent (jq's `// ""`); any other non-string
+# (0, [], {}, true) fails the read on both backends: never coerce one to "", which
+# set_config_version would overwrite.
+devflow_read_config_string() {
+  DEVFLOW_CFG_VALUE="" DEVFLOW_CFG_BACKEND=""
+  # jq resolution (#247): adapted from lib/resolve-bin.sh's contract —
+  # install.sh must run standalone (curl-piped, before any checkout exists), so
+  # it cannot source the shared resolver. An explicit DEVFLOW_JQ wins the
+  # SELECTION (no candidate probing happens); deliberately unlike the shared
+  # resolver, the selection gate below then re-probes whatever was selected,
+  # so a broken override routes to the python3 arm instead of failing the
+  # step. Otherwise the first of jq/jq.exe whose `--version` runs is selected.
+  DEVFLOW_CFG_JQ="${DEVFLOW_JQ:-}"
+  if [ -z "$DEVFLOW_CFG_JQ" ]; then
+    if jq --version >/dev/null 2>&1; then DEVFLOW_CFG_JQ=jq
+    elif jq.exe --version >/dev/null 2>&1; then DEVFLOW_CFG_JQ=jq.exe
+    fi
+  fi
+  if [ -n "$DEVFLOW_CFG_JQ" ] && "$DEVFLOW_CFG_JQ" --version >/dev/null 2>&1; then
+    if DEVFLOW_CFG_VALUE="$("$DEVFLOW_CFG_JQ" -e -r --arg k "$2" '(.[$k] // "") | if type == "string" then . else error("\($k) is not a string") end' \
+        "$1" 2>/dev/null)"; then
+      DEVFLOW_CFG_VALUE="$(devflow_strip_cr "$DEVFLOW_CFG_VALUE")"  # jq.exe writes CRLF
+      DEVFLOW_CFG_BACKEND=jq
+    fi
+  elif command -v python3 >/dev/null 2>&1; then
+    if DEVFLOW_CFG_VALUE="$(DEVFLOW_CFG="$1" DEVFLOW_CFG_KEY="$2" python3 -c 'import json,os,sys
+sys.stdout.reconfigure(newline="\n")
+cur=json.load(open(os.environ["DEVFLOW_CFG"],encoding="utf-8")).get(os.environ["DEVFLOW_CFG_KEY"])
+if cur is None or cur is False:
+    cur=""
+if not isinstance(cur,str):
+    sys.exit(1)
+sys.stdout.write(cur)' 2>/dev/null)"; then
+      DEVFLOW_CFG_BACKEND=python3
+    fi
+  fi
+}
+
 # Pin .prflow/config.json's prflow_version to the ref we installed, so the
 # runtime fetch (vendor-plugin) never tracks mutable main. Adds or updates the
 # single key without clobbering the rest of the config — using the FIRST
@@ -190,7 +239,7 @@ devflow_files_match_crlf_insensitive() {
 # meets an unreadable manifest (only that path reads it), so the manifest write keeps
 # the previous stamp rather than recording "owns nothing".
 set_config_version() {
-  local cfg="$1" version="$2" tmp reparg="" cur owned=0 sha_re='^[0-9a-f]{7,40}$'
+  local cfg="$1" version="$2" tmp reparg="" cur backend jqbin owned=0 sha_re='^[0-9a-f]{7,40}$'
   unset DEVFLOW_PIN_OWNED
   [ -f "$cfg" ] || return 0
   # Record prflow_repo beside the version pin ONLY when installed from a
@@ -200,47 +249,14 @@ set_config_version() {
     reparg="$REPO"
   fi
   tmp="$(mktemp)" || { log "warning: mktemp failed; add \"prflow_version\": \"$version\" to $cfg by hand."; return 0; }
-  # jq resolution (#247): adapted from lib/resolve-bin.sh's contract —
-  # install.sh must run standalone (curl-piped, before any checkout exists), so
-  # it cannot source the shared resolver. An explicit DEVFLOW_JQ wins the
-  # SELECTION (no candidate probing happens); deliberately unlike the shared
-  # resolver, the selection gate below then re-probes whatever was selected,
-  # so a broken override routes to the python3 arm instead of failing the
-  # step. Otherwise the first of jq/jq.exe whose `--version` runs is selected.
-  local jqbin
-  jqbin="${DEVFLOW_JQ:-}"
-  if [ -z "$jqbin" ]; then
-    if jq --version >/dev/null 2>&1; then jqbin=jq
-    elif jq.exe --version >/dev/null 2>&1; then jqbin=jq.exe
-    fi
-  fi
   # Surface a broken explicit override at the earliest, cheapest point: the
   # runtime helpers honor DEVFLOW_JQ verbatim (never probed), so without this
   # breadcrumb the misconfiguration first detonates far from its cause.
-  if [ -n "${DEVFLOW_JQ:-}" ] && ! "$jqbin" --version >/dev/null 2>&1; then
-    log "warning: DEVFLOW_JQ is set to '$jqbin' but it does not execute; falling back for this step — fix DEVFLOW_JQ before running PRFlow."
+  if [ -n "${DEVFLOW_JQ:-}" ] && ! "$DEVFLOW_JQ" --version >/dev/null 2>&1; then
+    log "warning: DEVFLOW_JQ is set to '$DEVFLOW_JQ' but it does not execute; falling back for this step — fix DEVFLOW_JQ before running PRFlow."
   fi
-  # Read the current value. Only null/false count as absent (jq's `// ""`); any other
-  # non-string (0, [], {}, true) fails the read on both backends and takes the generic
-  # warning rather than being coerced to "" and overwritten.
-  local backend=""
-  if [ -n "$jqbin" ] && "$jqbin" --version >/dev/null 2>&1; then
-    if cur="$("$jqbin" -e -r '(.prflow_version // "") | if type == "string" then . else error("prflow_version is not a string") end' \
-        "$cfg" 2>/dev/null)"; then
-      backend=jq
-    fi
-  elif command -v python3 >/dev/null 2>&1; then
-    if cur="$(DEVFLOW_CFG="$cfg" python3 -c 'import json,os,sys
-sys.stdout.reconfigure(newline="\n")
-cur=json.load(open(os.environ["DEVFLOW_CFG"],encoding="utf-8")).get("prflow_version")
-if cur is None or cur is False:
-    cur=""
-if not isinstance(cur,str):
-    sys.exit(1)
-sys.stdout.write(cur)' 2>/dev/null)"; then
-      backend=python3
-    fi
-  fi
+  devflow_read_config_string "$cfg" prflow_version
+  cur="$DEVFLOW_CFG_VALUE" backend="$DEVFLOW_CFG_BACKEND" jqbin="$DEVFLOW_CFG_JQ"
   if [ -n "$backend" ]; then
     if [ -z "$cur" ] || [[ $cur =~ $sha_re ]]; then
       owned=1
@@ -259,7 +275,7 @@ sys.stdout.write(cur)' 2>/dev/null)"; then
       # manifest write does not record "owns nothing" over a record it could not read.
       [ "$DEVFLOW_RECORDED_PIN_KIND" = unusable ] || DEVFLOW_PIN_OWNED=""
       rm -f "$tmp"
-      log "kept existing prflow_version in $cfg (looks like a deliberate pin, not a previous installer stamp) — not overwriting."
+      log "kept existing prflow_version in $cfg (looks like a deliberate pin, not a previous installer stamp) — not overwriting. To let the installer manage the pin, set prflow_version to an empty string and run the installer again. This allows a downgrade if the target release is older."
       return 0
     fi
     DEVFLOW_PIN_OWNED="$cur"
@@ -426,9 +442,8 @@ manage_vendor_gitignore() {
 # `.claude-plugin/`, which the one ignore file this installer used to manage
 # (`.prflow/.gitignore`) cannot reach — so a later `git add -A`, including one inside a
 # /prflow:implement run, sweeps a whole shipped workflow into an unrelated PR.
-# The rule has to be a STANDING ignore rather than a cleanup: a consumer who deliberately
-# keeps their own version leaves the sidecar in place indefinitely, which is exactly the
-# case a "resolve it, then we tidy up" design would never reach.
+# The rule has to be a STANDING ignore rather than a cleanup: a sidecar the consumer
+# keeps stays until they delete it.
 #
 # It cannot live in .prflow/.gitignore. Patterns there are relative to .prflow/ (see
 # manage_vendor_gitignore above) and a sidecar never lands under that directory, so that
@@ -627,11 +642,12 @@ devflow_digest() {
   "$DEVFLOW_PY" -c "$DEVFLOW_DIGEST_PY" "$1" 2>/dev/null || return 1
 }
 
-# The recorded digest for one artifact, or the empty string when the manifest is
-# absent, unreadable, malformed, or simply has no entry. Every one of those is
-# "provenance unestablished", which the caller must treat as unverified — never as
-# a match. The manifest is a file a human can hand-corrupt, so every shape defect
-# degrades to the empty string rather than aborting the installer.
+# The digest recorded for one artifact in a top-level manifest map — `artifacts` (the
+# baseline the installer wrote) unless $2 names another (`offered`, below) — or the
+# empty string when the manifest is absent, unreadable, malformed, or simply has no
+# entry. The caller must never treat an empty result as a match. The manifest is a file
+# a human can hand-corrupt, so every shape defect degrades to the empty string rather
+# than aborting the installer.
 DEVFLOW_MANIFEST_READ_PY='
 import json, sys
 sys.stdout.reconfigure(newline="\n")
@@ -642,7 +658,7 @@ except Exception:
     sys.exit(0)
 if not isinstance(data, dict):
     sys.exit(0)
-arts = data.get("artifacts")
+arts = data.get(sys.argv[3])
 if not isinstance(arts, dict):
     sys.exit(0)
 val = arts.get(sys.argv[2])
@@ -653,7 +669,7 @@ DEVFLOW_MANIFEST_PATH=".prflow/install-manifest.json"
 devflow_recorded_digest() {
   devflow_resolve_python || { printf ''; return 0; }
   [ -f "$DEVFLOW_MANIFEST_PATH" ] || { printf ''; return 0; }
-  "$DEVFLOW_PY" -c "$DEVFLOW_MANIFEST_READ_PY" "$DEVFLOW_MANIFEST_PATH" "$1" 2>/dev/null || printf ''
+  "$DEVFLOW_PY" -c "$DEVFLOW_MANIFEST_READ_PY" "$DEVFLOW_MANIFEST_PATH" "$1" "${2:-artifacts}" 2>/dev/null || printf ''
 }
 
 # Classify one artifact. Run with the target repo root as the working directory.
@@ -662,6 +678,9 @@ devflow_recorded_digest() {
 #   update      unmodified since we wrote it -> safe to replace
 #   modified    hand-edited since we wrote it -> PRESERVE
 #   unverified  present, digestible, but no provenance on record -> PRESERVE
+#   resolved    would be modified/unverified, but this upstream version was already
+#               offered (its digest is the recorded `offered` one) -> keep, log
+#               `resolved:`
 #   unreadable  present, but its CURRENT bytes could not be digested -> PRESERVE
 #
 # `unverified` and `unreadable` are both fail-safe preserves and differ only in what
@@ -700,20 +719,34 @@ devflow_artifact_action() {
   # reach that writes is `update`, which requires the consumer's bytes to MATCH
   # their recorded digest — i.e. provably untouched. So this arm cannot destroy a
   # local edit, and defaulting it to empty is safe rather than a third collapse.
-  new="$(devflow_digest "$srcp")" || new=""
+  # $3, when given, is that digest already computed by the caller.
+  if [ "$#" -ge 3 ]; then new="$3"; else new="$(devflow_digest "$srcp")" || new=""; fi
   if [ -n "$new" ] && [ "$cur" = "$new" ]; then printf 'unchanged'; return 0; fi
   rec="$(devflow_recorded_digest "$rel")" || rec=""
-  if [ -z "$rec" ]; then printf 'unverified'; return 0; fi
-  if [ "$cur" = "$rec" ]; then printf 'update'; else printf 'modified'; fi
+  if [ -n "$rec" ] && [ "$cur" = "$rec" ]; then printf 'update'; return 0; fi
+  # After `update`: a file reverted to its baseline must still be updated, not held.
+  # An empty $new never matches, so an uncomputable upstream digest keeps the preserve.
+  if [ -n "$new" ] && [ "$(devflow_recorded_digest "$rel" offered)" = "$new" ]; then
+    printf 'resolved'; return 0
+  fi
+  if [ -z "$rec" ]; then printf 'unverified'; else printf 'modified'; fi
 }
 
 # Install one owned artifact, honoring the classification above. Never overwrites a
 # `modified` / `unverified` / `unreadable` artifact: the new bytes go to
 # `<path>.prflow-new` and the consumer is told to merge. Accumulates the artifacts
-# whose digest the manifest should record — a preserved one is deliberately NOT
-# recorded, so the conflict is reported again on every run until the consumer
-# resolves it.
+# whose digest the manifest should record — a preserved one's baseline is deliberately
+# NOT recorded: adopting the kept bytes would make the next run see the file as
+# untouched and overwrite the customization. A `modified`/`unverified` preserve whose
+# upstream digest is computable accumulates it in DEVFLOW_OFFERED for the manifest's
+# `offered` map instead, which the classifier's `resolved` arm reads.
 DEVFLOW_RECORD_RELS=""
+# Space-separated `<rel>=<upstream digest>` pairs offered on this run.
+DEVFLOW_OFFERED=""
+devflow_write_sidecar() {  # $1 = rel, $2 = source path
+  rm -rf "$1.prflow-new"
+  if [ -d "$2" ]; then cp -R "$2" "$1.prflow-new"; else cp "$2" "$1.prflow-new"; fi
+}
 # install_managed rels whose bytes step 4b's install-state marker records; preserving one
 # and merging its sidecar strands the cloud implement gate until re-apply. Keep in lockstep
 # with step 4b's --component operands (the reconciliation test asserts the relation both ways).
@@ -722,22 +755,32 @@ DEVFLOW_GUARDED_RELS=".prflow/lint-manifest.json .github/actions/setup-project-e
 # is a `(...)` subshell, so each apply/dry-run preview starts it fresh from "".
 DEVFLOW_PRESERVED_GUARDED_SIDECARS=""
 install_managed() {
-  local rel="$1" srcp="$2" act parent rc=0 guard_suffix=""
+  local rel="$1" srcp="$2" act parent rc=0 guard_suffix="" new="" side=""
   [ -e "$srcp" ] || return 0
-  act="$(devflow_artifact_action "$rel" "$srcp")" || rc=$?
-  # The classifier is total over the six words today, but a `case` with no default
+  # Digest upstream once, here, for the classifier and the arms below; an absent $rel is
+  # `create` and needs none.
+  if [ -e "$rel" ] || [ -L "$rel" ]; then new="$(devflow_digest "$srcp")" || new=""; fi
+  act="$(devflow_artifact_action "$rel" "$srcp" "$new")" || rc=$?
+  # The classifier is total over the seven words today, but a `case` with no default
   # arm turns any future gap into a SILENT no-op: neither installed nor preserved
   # nor reported, and a green suite. Route an unexpected (or empty, or non-zero-rc)
   # classification into a preserve arm, which is the only fail-closed answer.
   if [ "$rc" -ne 0 ]; then act=unreadable; fi
   case "$act" in
-    create|unchanged|update|modified|unverified|unreadable) ;;
+    create|unchanged|update|modified|unverified|resolved|unreadable) ;;
     *)
       log "warning: internal: unrecognized classification '$act' for $rel; treating it as unreadable and preserving what is there."
       act=unreadable
       ;;
   esac
   parent="${rel%/*}"
+  # Membership by exact-rel `case` — bash builtins only, since a missing tr/sed/cut would
+  # fail OPEN and drop the guard warning. A guarded rel's sidecar line carries this sentence.
+  case " $DEVFLOW_GUARDED_RELS " in
+    *" $rel "*)
+      guard_suffix=" This artifact is guarded: .prflow/install-state.json, if this run publishes it, is bound to the kept bytes, so after you merge or adopt $rel.prflow-new you must run the installer again in apply mode."
+      ;;
+  esac
   case "$act" in
     unchanged)
       log "unchanged: $rel"
@@ -761,18 +804,28 @@ install_managed() {
       log "$act: $rel"
       DEVFLOW_RECORD_RELS="$DEVFLOW_RECORD_RELS $rel"
       ;;
+    resolved)
+      # Never create a sidecar here; refresh one only when it holds other bytes, so a
+      # kept sidecar never carries a superseded version. A kept sidecar keeps the guard
+      # sentence; with none there is nothing to merge.
+      if [ -e "$rel.prflow-new" ] || [ -L "$rel.prflow-new" ]; then
+        side="$(devflow_digest "$rel.prflow-new")" || side=""
+        if [ -z "$side" ] || [ "$side" != "$new" ]; then
+          devflow_write_sidecar "$rel" "$srcp"
+          side=" $rel.prflow-new now holds this version."
+        else
+          side=""
+        fi
+      else
+        guard_suffix=""
+      fi
+      log "resolved: $rel keeps its local version — this upstream version was already offered. To have it offered again, remove \"$rel\" from \"offered\" in $DEVFLOW_MANIFEST_PATH (keep the file valid JSON) and apply again, or delete $rel and apply again to take PRFlow's copy.$side$guard_suffix"
+      ;;
     modified|unverified|unreadable)
-      rm -rf "$rel.prflow-new"
-      if [ -d "$srcp" ]; then cp -R "$srcp" "$rel.prflow-new"; else cp "$srcp" "$rel.prflow-new"; fi
-      # Membership by exact-rel `case` — bash builtins only, since a missing tr/sed/cut would
-      # fail OPEN and drop the guard warning. Guarded → append the marker-binding sentence and
-      # accumulate the sidecar for 4b's summary line.
-      case " $DEVFLOW_GUARDED_RELS " in
-        *" $rel "*)
-          guard_suffix=" This artifact is guarded: .prflow/install-state.json, if this run publishes it, is bound to the kept bytes, so after you merge or adopt $rel.prflow-new you must run the installer again in apply mode."
-          DEVFLOW_PRESERVED_GUARDED_SIDECARS="$DEVFLOW_PRESERVED_GUARDED_SIDECARS $rel.prflow-new"
-          ;;
-      esac
+      devflow_write_sidecar "$rel" "$srcp"
+      if [ "$act" != unreadable ] && [ -n "$new" ]; then DEVFLOW_OFFERED="$DEVFLOW_OFFERED $rel=$new"; fi
+      # Accumulate a guarded sidecar for 4b's summary line.
+      [ -z "$guard_suffix" ] || DEVFLOW_PRESERVED_GUARDED_SIDECARS="$DEVFLOW_PRESERVED_GUARDED_SIDECARS $rel.prflow-new"
       case "$act" in
         modified)
           log "PRESERVED (locally modified since DevFlow wrote it): $rel — the new version is at $rel.prflow-new; merge it by hand.$guard_suffix"
@@ -840,16 +893,25 @@ except Exception:
 arts = data.get("artifacts")
 if not isinstance(arts, dict):
     arts = {}
+offered = data.get("offered")
+offered = {k: v for k, v in offered.items() if isinstance(v, str) and v} if isinstance(offered, dict) else {}
 for rel in rels:
     d = digest(rel)
     if d is not None:
         arts[rel] = d
+    offered.pop(rel, None)
+for pair in os.environ.get("DEVFLOW_OFFERED", "").split():
+    rel, _, d = pair.rpartition("=")
+    if rel and d:
+        offered[rel] = d
 out = {
     "manifest_version": 1,
     "prflow_version": version,
     "installed_from_ref": ref,
     "artifacts": dict(sorted(arts.items())),
 }
+if offered:
+    out["offered"] = dict(sorted(offered.items()))
 # The owned config pin; an unestablished one keeps the previous record.
 if os.environ.get("DEVFLOW_PIN_STAMP_KNOWN") == "1":
     out["prflow_version_stamp"] = os.environ.get("DEVFLOW_PIN_STAMP", "")
@@ -872,7 +934,7 @@ devflow_write_manifest() {
   # repo-relative paths this script itself composed; word splitting is the point.
   # prflow_version_stamp records DEVFLOW_PIN_OWNED; left unset, the previous record is kept.
   if DEVFLOW_PIN_STAMP="${DEVFLOW_PIN_OWNED-}" DEVFLOW_PIN_STAMP_KNOWN="${DEVFLOW_PIN_OWNED+1}" \
-      "$DEVFLOW_PY" -c "$DEVFLOW_MANIFEST_WRITE_PY" "$DEVFLOW_MANIFEST_PATH" "$version" "$ref" $DEVFLOW_RECORD_RELS; then
+      DEVFLOW_OFFERED="$DEVFLOW_OFFERED" "$DEVFLOW_PY" -c "$DEVFLOW_MANIFEST_WRITE_PY" "$DEVFLOW_MANIFEST_PATH" "$version" "$ref" $DEVFLOW_RECORD_RELS; then
     log "recorded install provenance in $DEVFLOW_MANIFEST_PATH"
   else
     log "warning: could not write $DEVFLOW_MANIFEST_PATH; the next upgrade will preserve every existing artifact rather than update it."
@@ -1207,6 +1269,32 @@ devflow_build_preview() {
   fi
 }
 
+# Print how repository $1 carries the vendored plugin: explicit (DEVFLOW_VENDOR=1), current
+# (its Git index tracks the tree), thin, or unknown (the index gave no usable answer). Pass
+# the real repository in both modes. With pipefail, even a late Git failure discards the result.
+devflow_vendor_tracking() {
+  local current=.prflow/vendor/prflow tracking
+  if [ "${DEVFLOW_VENDOR:-}" = 1 ]; then
+    tracking=explicit
+  elif ! tracking="$(
+    unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_ICASE_PATHSPECS
+    shopt -u nocasematch
+    git -C "$1" --git-dir=.git --work-tree=. ls-files -z -- "$current" 2>/dev/null | {
+      seen=thin
+      while IFS= read -r -d '' entry; do
+        case "$entry" in
+          ("$current"|"$current"/*) seen=current ;;
+          (*) exit 1 ;;
+        esac
+      done
+      [ -z "$entry" ] && printf '%s' "$seen"
+    }
+  )"; then
+    tracking=unknown
+  fi
+  printf '%s' "$tracking"
+}
+
 # ── The one apply path ──────────────────────────────────────────────────────
 # This installer's own file writes happen here, and the dry run performs them against a
 # sandbox. The post-apply learnings helper runs after it. A SUBSHELL function, so the `cd` cannot move the resolution base
@@ -1230,28 +1318,8 @@ devflow_apply_all() (
   #    in the workspace at runtime, so it need not be committed. DEVFLOW_VENDOR=1
   #    commits it instead (self-hosting). Both paths copy through the ONE shared
   #    slice definition, so the file set can never drift between installer and CI.
-  # Read the real repository index in both modes. With pipefail, even a late Git
-  # failure discards the result.
-  local current=.prflow/vendor/prflow tracking
-  if [ "${DEVFLOW_VENDOR:-}" = 1 ]; then
-    tracking=explicit
-  elif ! tracking="$(
-    unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_ICASE_PATHSPECS
-    shopt -u nocasematch
-    git -C "${scan:-$PWD}" --git-dir=.git --work-tree=. ls-files -z -- "$current" 2>/dev/null | {
-      seen=thin
-      while IFS= read -r -d '' entry; do
-        case "$entry" in
-          ("$current"|"$current"/*) seen=current ;;
-          (*) exit 1 ;;
-        esac
-      done
-      [ -z "$entry" ] && printf '%s' "$seen"
-    }
-  )"; then
-    tracking=unknown
-  fi
-  case "$tracking" in
+  local current=.prflow/vendor/prflow
+  case "$(devflow_vendor_tracking "${scan:-$PWD}")" in
     explicit) log "vendoring plugin → $current/ (DEVFLOW_VENDOR=1)" ;;
     current)
       DEVFLOW_VENDOR=1
@@ -1401,9 +1469,8 @@ JSON
   #     Independent of install mode — a sidecar is written on both.
   manage_sidecar_gitignore
 
-  # 6. Pin prflow_version to the exact commit we installed from (DEVFLOW_REF, such
-  #    as the release tag /prflow:init passes, when the source tree is not a git
-  #    checkout), so the runtime fetch is reproducible. Re-running the installer
+  # 6. Pin prflow_version to the commit or ref we installed from (see PIN below), so
+  #    the runtime fetch is reproducible. Re-running the installer
   #    re-stamps it when this installer owns it (see set_config_version above — a
   #    hand-set value is normally preserved); a maintainer can also bump it by
   #    hand to any tag, branch, or SHA.
@@ -1525,13 +1592,22 @@ DEVFLOW_VENDOR_SOURCE=1 . "$SRC/.github/actions/vendor-plugin/vendor-slice.sh"
 
 # Pin prflow_version to the exact commit we installed from, so the runtime fetch is
 # reproducible and never tracks mutable main. The clone+checkout above gives $SRC a
-# resolvable HEAD, so this essentially always yields a SHA; only a broken clone (or a
-# DEVFLOW_SRC tree that is not a git repository) falls back to $REF — warn there, since
+# resolvable HEAD, so this essentially always yields a SHA; a broken clone, or a DEVFLOW_SRC
+# tree with no commit of its own that Git can read, falls back to $REF — warn there, since
 # $REF may be a mutable branch (the very thing the pin exists to avoid).
-if PIN="$(git -C "$SRC" rev-parse HEAD 2>/dev/null)"; then :; else
-  PIN="$REF"
-  log "warning: could not resolve the installed commit SHA; pinning prflow_version=$PIN (if that is a mutable branch, set it to a tag or SHA by hand to freeze the runtime fetch)."
-fi
+# Never read HEAD without the empty --show-cdup line: Git searches upward, so a plugin folder
+# inside another repository would pin that repository's commit. Not --show-prefix: it prints
+# folder names, and one that starts with a newline reads as empty. Keep --verify: with no
+# commit, a file named HEAD would otherwise be echoed as the pin.
+PIN="$(unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE
+  git -C "$SRC" rev-parse --is-inside-work-tree --show-cdup --verify HEAD 2>/dev/null)" || PIN=""
+case "$PIN" in
+  $'true\n\n'*) PIN="${PIN#$'true\n\n'}" ;;
+  *)
+    PIN="$REF"
+    log "warning: could not resolve the installed commit SHA; pinning prflow_version=$PIN (if that is a mutable branch, set it to a tag or SHA by hand to freeze the runtime fetch)."
+    ;;
+esac
 
 # ── First install vs UPGRADE, and therefore apply vs dry-run ────────────────
 # An UPGRADE is any repository already carrying something this installer owns. The
@@ -1582,6 +1658,38 @@ elif ! devflow_files_match_crlf_insensitive "$_self_path" "$SRC/install.sh"; the
   else
     die "this installer does not match the fetched release's install.sh — re-running a saved installer against a different release applies old logic to new files. Download the matching installer and re-run it: $_drift_dl  (or set DEVFLOW_ALLOW_INSTALLER_DRIFT=1 to install with this installer anyway)."
   fi
+fi
+
+# ── Release-tag lookup, for /prflow:init only (issue #4304) ─────────────────
+# Never key this on DEVFLOW_SRC/DEVFLOW_REF instead of the opt-in: an offline install passes
+# both, and would reach the network. Keep it before the first devflow_apply_all call: an
+# absent tag must leave the repository unwritten.
+_tag_re='^v[0-9]+(\.[0-9]+)+$' _tag_tracking_re='^(thin|unknown)$'
+if [ "${DEVFLOW_CHECK_RELEASE_TAG:-}" = 1 ] && [ "$PIN" = "$REF" ] && [[ $REF =~ $_tag_re ]] \
+  && [[ $(devflow_vendor_tracking "$PWD") =~ $_tag_tracking_re ]]; then
+  devflow_read_config_string .prflow/config.json prflow_repo
+  _tag_repo="${DEVFLOW_CFG_VALUE:-$REPO}"
+  _tag_rc=0
+  # COUPLED SITE: the settings of unattended_origin_calls in lib/efficiency-trace.sh,
+  # which this standalone script cannot source. Never print Git's stderr: it can carry a
+  # credential.
+  (
+    exec </dev/null
+    unset SSH_ASKPASS
+    export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never \
+      GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=30
+    git ls-remote --exit-code --tags "https://github.com/${_tag_repo}.git" "refs/tags/$REF" >/dev/null 2>&1
+  ) || _tag_rc=$?
+  # Never fold another status into 2, git's "answered, no match": a failed query is no
+  # evidence that the tag is absent.
+  case "$_tag_rc" in
+    0) log "found release tag $REF in $_tag_repo." ;;
+    2)
+      log "skipped: $_tag_repo has no release tag $REF, so this installer wrote nothing. Rerun /prflow:init with a PRFlow build whose release tag $_tag_repo has."
+      exit 0
+      ;;
+    *) log "warning: could not check whether $_tag_repo has release tag $REF (git ls-remote exited $_tag_rc); installing anyway." ;;
+  esac
 fi
 
 if [ "$MODE" = dry-run ]; then

@@ -11,6 +11,18 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## v2.74.0 — December 21, 2026
+
+- **Optimize checks the evidence before recommending changes.** It reports gaps in verification separately from findings. (#4341)
+- **The installer's message about a kept version pin says how to hand the pin back.** It tells you to set `prflow_version` to an empty string and run the installer again. (#4303)
+- **PR descriptions and weekly retrospectives misread fewer PR body words as issue references.** (#4243)
+- **`/prflow:init` can now catch a missing release tag before it installs the cloud workflows.** The installer also no longer pins the commit of an unrelated Git repository that contains the plugin folder. (#4304)
+- **`/prflow:implement` checkpoints can clear the stale staged copy left when a commit hook reformats a file, and can commit the rename of a file with a non-ASCII name.** A stale copy could make a later base-branch update stop the run. (#4328)
+- **A failed cost-data helper now shows a warning on the workflow run.** It reaches your repository through `install.sh --apply`. (#4334)
+- **The implement workpad status shows each review stage after a review loop.** It can read `Evaluating`, `Review due` or `Re-review 1/5`, so a pending second review no longer looks like a restarted counter. (#4314)
+- **The installer can report a file you customized as `resolved` on later updates instead of re-creating its `.prflow-new` sidecar every time.** (#4315)
+- **Reviews can read your checkout directly instead of copying the whole repository.** Local runs on large repositories can start much sooner: pass `--live` or `--copy` to `/prflow:review` or `/prflow:review-and-fix`, or set `prflow_review.source_view`, which `/prflow:implement` also follows; copy mode stays the default. (#4270)
+
 ## v2.73.0 — December 17, 2026
 
 - **Initialization no longer claims the PRFlow marketplace is auto-updating.** It now reports auto-update as off or not confirmed, with the step to check and turn it on, and the installation guide explains how to enable auto-update. (#4292)

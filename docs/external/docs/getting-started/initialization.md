@@ -67,7 +67,8 @@ Nothing here is committed for you. Initialization creates no Git commit on any p
 <Accordion title="Cloud-tier workflows">
   - After scaffolding config, runs `install.sh --apply` to place the `.github/workflows/` and `.github/actions/` cloud-tier files when the config's `workflows` block enables at least one tier (the shipped default enables `workflows.prflow`).
   - When no tier is enabled, asks first via the runner's question tool. An explicit yes enables `workflows.prflow` (never the withheld `prflow-review` tier) and then installs; a decline, a non-interactive run, or a runner with no question tool writes and installs nothing and just prints the `install.sh --apply` command.
-  - Installs from the installed plugin tree with no network clone, pinning `prflow_version` to the installed release rather than a moving branch. The apply is idempotent and non-clobbering: a hand-edited managed file is preserved with a `.prflow-new` sidecar.
+  - Installs from the installed plugin tree with no network clone. See [The Version Pin](/docs/getting-started/updates#the-version-pin) for what happens to `prflow_version`. The apply is idempotent and non-clobbering: a hand-edited managed file is preserved with a `.prflow-new` sidecar.
+  - In a thin install, can look up the build's release tag in the repository your cloud runs fetch PRFlow from. A missing tag skips the cloud install and writes none of its files. A lookup that fails prints a warning and the install continues.
   - Best-effort like every other step: if the installer cannot be found or fails, it reports that and prints the manual command instead of halting. Review the `.github/` diff before you commit.
 
   See [Cloud Installation](/docs/runs/cloud/installation) for the standalone installer.

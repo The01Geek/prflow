@@ -98,6 +98,10 @@ Further rejection rules do not read the severity threshold. Their one exception 
 
 This closes a gap where a known-unmet criterion could ship as an "approve with notes" pull request for a person to finish by hand. A general test-coverage or quality finding that does not establish an unmet criterion is unaffected and stays weighed by the severity threshold; once the checklist confirms a `Stricter than criterion` line, a finding that reports only its departure moves to Informational — Deferred and rejects at no threshold (see [Disclosed Stricter-Than-Criterion Fixes](/docs/workflows/review#disclosed-stricter-than-criterion-fixes)). Separately, on every run that builds a checklist, every decided acceptance criterion gets exactly one checklist item, however many the issue carries, and these items never count against the checklist's size cap. If any criterion is left without an item, the review rejects with a coverage shortfall. A run whose checklist generation failed caps that run's verdict at `APPROVE WITH CAVEAT`, because no checklist was generated.
 
+## Source Views
+
+Review agents read the reviewed commit and its base either from copies of the whole repository (copy mode, the default, always used in cloud runs) or straight from your checkout (live mode, which a local run can turn on). [Source Views](/docs/configuration/review#source-views) explains both modes, how to choose one and what live mode checks.
+
 ## Review and Fix
 
 `/prflow:review-and-fix` runs the same engine inside a correction loop. It evaluates each finding, applies the corrections it can justify, verifies each correction and reviews the result again. The configured default cap is five fix iterations.

@@ -33,16 +33,20 @@
 #     success.
 #   - Rename SOURCES are paired into the commit (issue #250). git records a rename as
 #     a staged deletion of the source plus a staged addition of the destination; when
-#     the caller names only the destination, the helper pairs the source (as the
-#     root-relative magic pathspec `:/<source>`) so the rename lands as ONE commit
-#     rather than leaving the source deletion behind. A guard-excluded workflow source
-#     is not paired.
+#     the caller names only the destination, the helper pairs the source so the rename
+#     lands as ONE commit rather than leaving the source deletion behind. A
+#     guard-excluded workflow source is not paired.
 #   - Deletions LEFT BEHIND are reported (issue #250). After the commit — and on both
 #     exit-0 no-commit arms — each tracked deletion the checkpoint did not commit,
 #     staged in the index or unstaged in the working tree, is named once on stderr as
 #     `deletion left uncommitted: <path>`. The exit code is unchanged; the explicit-
 #     scoping rule is unchanged (an unnamed deletion that pairs with no named rename
 #     stays out of the commit and is reported, never swept in).
+#   - The index is CORRECTED after a commit (issue #4328). A path-scoped commit leaves the
+#     pre-hook entry in the index when a commit hook rewrites a file and stages it again.
+#     Before the push, the helper resets the entries that are both in the commit and still
+#     staged, so staged work outside the commit stays staged. A failed correction leaves
+#     the exit code unchanged and prints one stderr line.
 #   - Cloud-tier workflow-edit guard (AC4). On a run whose credential cannot push
 #     `.github/workflows/` — cloud tier (GITHUB_ACTIONS=true) with DEVFLOW_APP_ID
 #     empty/unset, i.e. the GITHUB_TOKEN fallback — the helper DETECTS any named
@@ -201,6 +205,43 @@ _report_residue() {
   done < <(git diff --no-renames --name-only --diff-filter=D)
 }
 
+# Print git's NUL-separated path list or, when git fails, one `/git <command>: <git's error>`
+# record: no path git lists starts with `/`, so a failed list is not read as an empty one.
+_git_list() {  # <command> <option>...
+  git "$@" 2>/dev/null || printf '/git %s: %s\0' "$1" "$(git "$@" 2>&1 >/dev/null)"
+}
+
+# Make the index match HEAD for the new commit's own paths (issue #4328; contract in the header).
+# Reset only the paths still staged, never the commit's whole list: a pathspec matches recursively,
+# so a committed deletion of `d` would also unstage an uncommitted `d/x`.
+_correct_index() {
+  local p s err="" names="" label="paths left staged"
+  local staged=() committed=() stale=()
+  while IFS= read -r -d '' p; do
+    case "$p" in /*) err="${p#/}" ;; *) staged+=("$p") ;; esac
+  done < <(_git_list diff-index --cached -z --name-only --no-renames HEAD)
+  [ -n "$err" ] || [ "${#staged[@]}" -gt 0 ] || return 0
+  while IFS= read -r -d '' p; do
+    case "$p" in /*) err="${p#/}" ;; *) committed+=("$p") ;; esac
+  done < <(_git_list diff-tree -r -z --name-only --no-renames --no-commit-id --root HEAD)
+  if [ -n "$err" ]; then
+    label="paths that may be left staged"
+    stale=(${staged[@]+"${staged[@]}"} ${committed[@]+"${committed[@]}"})
+  else
+    for p in ${committed[@]+"${committed[@]}"}; do
+      for s in "${staged[@]}"; do
+        if [ "$p" = "$s" ]; then stale+=("$p"); break; fi
+      done
+    done
+    [ "${#stale[@]}" -gt 0 ] || return 0
+    err="$(printf ':(top,literal)%s\0' "${stale[@]}" | git --no-literal-pathspecs reset -q --pathspec-from-file=- --pathspec-file-nul 2>&1)" && return 0
+  fi
+  for p in ${stale[@]+"${stale[@]}"}; do
+    names="${names:+$names, }${p//$'\n'/?}"
+  done
+  _bc "index correction failed (${err%%$'\n'*}); $label: ${names:-unknown}"
+}
+
 for arg in "$@"; do
   # Explicit paths only (AC6): every argument must name a concrete path, or it would
   # stage more than the caller named and defeat §2.2's sweep-scoping and the fix
@@ -328,15 +369,17 @@ if ! git add -- "${KEEP[@]}" 2>/dev/null; then
 fi
 
 # Pair rename sources (issue #250): git stages a rename as source-deletion + dest-addition, so a
-# commit naming only the destination drops the source deletion. Pair each source as root-relative
-# `:/<source>` (a bare source fails from a subdirectory). NAMED_DESTS uses a bash-3.2 read loop, not `mapfile`.
+# commit naming only the destination drops the source deletion. Pair each source as a root-relative
+# literal: a bare source fails from a subdirectory, and its `[`, `*` or `?` would match other staged
+# files. Both reads need `-z`, or git quotes the names (#4328).
+# NAMED_DESTS uses a bash-3.2 read loop, not `mapfile`.
 PAIRED=()
 NAMED_DESTS=()
-while IFS= read -r _nd; do
+while IFS= read -r -d '' _nd; do
   NAMED_DESTS+=("$_nd")
-done < <(git diff --cached --name-only -- "${KEEP[@]}")
-while IFS=$'\t' read -r rstatus rsrc rdst; do
-  case "$rstatus" in R*) ;; *) continue ;; esac
+done < <(git diff --cached --name-only -z -- "${KEEP[@]}")
+while IFS= read -r -d '' rstatus && IFS= read -r -d '' rsrc; do
+  case "$rstatus" in R*) IFS= read -r -d '' rdst ;; *) continue ;; esac
   paired=no
   for d in ${NAMED_DESTS[@]+"${NAMED_DESTS[@]}"}; do
     if [ "$d" = "$rdst" ]; then paired=yes; break; fi
@@ -346,8 +389,8 @@ while IFS=$'\t' read -r rstatus rsrc rdst; do
     _guard_skip_msg "$rsrc"
     continue
   fi
-  PAIRED+=(":/$rsrc")
-done < <(git diff --cached -M --name-status)
+  PAIRED+=(":(top,literal)$rsrc")
+done < <(git diff --cached -M --name-status -z)
 
 # No empty commit (AC3/AC8): NAMED_DESTS holds the staged names under KEEP, so its emptiness is
 # the no-op signal. A deletion left behind is still reported (issue #250).
@@ -365,6 +408,8 @@ if ! git commit -q -m "$MESSAGE" -- "${KEEP[@]}" ${PAIRED[@]+"${PAIRED[@]}"}; th
   _bc "git commit failed"
   exit 4
 fi
+
+_correct_index
 
 # Report any deletion this commit left behind (issue #250) — a `git rm`/plain-`rm`
 # deletion the caller did not name, or a guard-excluded rename source.

@@ -3,7 +3,7 @@
 
 ### 0.1 Uncommitted changes
 
-Skip in `pr` mode (§0.2): its diff and source views come from the pull request, not the checkout.
+Skip in `pr` mode (§0.2): its diff comes from the pull request, not the checkout.
 
 ```bash
 git status --porcelain
@@ -13,7 +13,7 @@ On any output, warn: "You have uncommitted changes that will not be included in 
 
 ### 0.2 Setup helper
 
-Bind the caller's operands verbatim; a standalone `/prflow:review` passes none, only `issue` has a public flag, and none is derived from another:
+Bind the caller's operands verbatim; a standalone `/prflow:review` passes none, only `issue` and `source_view` have public flags, and none is derived from another:
 
 - `progress_surface` → `$PROGRESS_SURFACE` (only exact `workpad` selects the issue workpad);
 - `run_id` → the run key, so this entry's scratch lands beside the caller's;
@@ -21,15 +21,16 @@ Bind the caller's operands verbatim; a standalone `/prflow:review` passes none, 
 - Caller phase-range: `phase_range_max` → `$PHASE_RANGE_MAX` (`4.3` keeps Phase 4.5 off: the caller owns the record);
 - `issue` → `$ISSUE_OVERRIDE`, exactly like `--issue`;
 - `pr` → `$PR_NUMBER`; `none` leaves it unset;
-- `entry_kind` and `iteration` → Phase 3.1's plan and the brief (§0.4); `prior_phase3_findings`, a file path (a `primary` entry at iteration ≥ 2) → the brief's prior findings.
+- `entry_kind` and `iteration` → Phase 3.1's plan and the brief (§0.4); `prior_phase3_findings`, a file path (a `primary` entry at iteration ≥ 2) → the brief's prior findings;
+- `source_view` → `$SOURCE_VIEW`; `none` leaves it unset.
 
-Run the setup helper once. It fetches the diff and PR fields, caches the diff, materializes the source views, finds the related issue, and last snapshots the working tree for Phase 3.2's dirty-tree check:
+Run the setup helper once. It fetches the diff and PR fields, caches the diff, materializes the source views, finds the related issue, and last, in copy mode, snapshots the working tree for Phase 3.2's dirty-tree check:
 
 ```bash
 .prflow/vendor/prflow/scripts/review-dirty-tree.sh engine-setup --mode <mode> --pr <pr-number> --run-id <run-id> --issue <issue>
 ```
 
-`<mode>` is `pr` for a PR without `head_override`, `head-override` with it, and `current-branch` with no PR (omit `--pr`). Omit `--run-id` when the caller passed none (the helper mints the key) and `--issue` when `$ISSUE_OVERRIDE` is unset; the helper drops an `--issue` value that is not a number (a leading `#` aside) with a warning and finds the issue as if none was passed. Every value is a literal.
+`<mode>` is `pr` for a PR without `head_override`, `head-override` with it, and `current-branch` with no PR (omit `--pr`). Add `--source-view <$SOURCE_VIEW>` when it is set. Omit `--run-id` when the caller passed none (the helper mints the key) and `--issue` when `$ISSUE_OVERRIDE` is unset; the helper drops an `--issue` value that is not a number (a leading `#` aside) with a warning and finds the issue as if none was passed. Every value is a literal.
 
 Route on its one JSON line:
 
@@ -42,6 +43,8 @@ Never Read `diff.patch` or a batch slice whole: dispatched agents read them, and
 ### 0.2.8 Source view
 
 `views.head` and `views.base` are the run's commit-bound source views: `{VIEW_HEAD}`/`{VIEW_HEAD_REV}` are `views.head.dir`/`.revision`, `{VIEW_BASE}`/`{VIEW_BASE_REV}` likewise. Checklist generation and verification read repository files from `{VIEW_HEAD}/<stored_path>` (a base-state claim from `{VIEW_BASE}/`) rather than the checkout. `<view>/inventory.json` maps each path to its `stored_path`, which can differ from the path; symlink, submodule, `path-too-long` and `deleted` entries are recorded without a stored file.
+
+When the setup record's `source_view` is `live`, `{HEAD_INV}` and `{BASE_INV}` are `views.head.inventory` and `views.base.inventory`, and these live rules replace the reading above. Open a file at the `read_path` its entry gives, relative to the repository root: `{HEAD_INV}` for head state, `{BASE_INV}` for base state; an entry without `read_path` cannot be read; take the inventory paths and `copied_changed` from the setup record, or in a dispatched agent from its prompt, never from a view folder's name. Read each changed file `copied_changed` lists at the `read_path` given there: the checkout may hold different content at its repository path. With a shell, search with `git grep` at the head or base commit; the `<commit>:` prefix of a hit is not part of its path. Without a shell, search the checkout and both view folders, counting a hit for head or base state only when its file is, ignoring letter case, the `read_path` of an entry in that side's inventory; a search that finds nothing does not show the text occurs nowhere else. Decide whether a file exists from the inventories, never from a search or folder listing that found nothing. Change nothing in the checkout.
 
 ### 0.3 Changed files
 

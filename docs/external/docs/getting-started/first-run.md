@@ -107,7 +107,7 @@ Every status word carries a glyph, so you can tell the state of a run at a glanc
 
 | **Glyph** | **Meaning** | **Status Words** |
 | --- | --- | --- |
-| 🚀 | Running | Setup, Discovering, Reproducing, Planning, Implementing, Review & Fix (which can show the review-and-fix iteration, such as Review & Fix (iteration 2/5)), Documenting |
+| 🚀 | Running | Setup, Discovering, Reproducing, Planning, Implementing, Review & Fix (which can show the review-and-fix iteration, such as Review & Fix (iteration 2/5)), Evaluating (after a review loop), Review due and Re-review (such as Re-review 1/5, when the run reviews its fixes again), Documenting |
 | 🎉 | Finished | Complete |
 | 👎 | Stopped and waiting for you | Blocked |
 | 💥 | A cloud run died | Failed |

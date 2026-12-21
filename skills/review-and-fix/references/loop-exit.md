@@ -64,6 +64,6 @@ In PR mode with `--push-each-iteration` (and unless `prflow_implement.update_bra
 
 ### Tick the final Blueprint row
 
-As the last terminal step, on every termination that reaches it (converged, capped or final REJECT), tick the row `Run complete — everything this run owed`: under `progress_surface = workpad`, `.prflow/vendor/prflow/scripts/workpad.py update <issue> --status "Review & Fix" --tick-progress "Run complete"` with the issue number as a literal; otherwise, with `$PR_NUMBER`, tick it in this run's progress comment. An already-ticked row is expected.
+As the last terminal step, on every termination that reaches it (converged, capped or final REJECT), tick the row `Run complete — everything this run owed`: under `progress_surface = workpad`, `.prflow/vendor/prflow/scripts/workpad.py update <issue> --status Evaluating --tick-progress "Run complete"` with the issue number as a literal; otherwise, with `$PR_NUMBER`, tick it in this run's progress comment. An already-ticked row is expected.
 
 <!-- END loop-exit.md -->

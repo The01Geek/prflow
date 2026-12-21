@@ -17,7 +17,7 @@ It runs the same review engine as [Review](/docs/workflows/review), then fixes w
     /prflow:review-and-fix 123
     ```
 
-    Omit the number to work on the current branch. The full argument list is `[pull request number] [--push-each-iteration] [--issue N]`, and you can pass any, all or none of them.
+    Omit the number to work on the current branch. The full argument list is `[pull request number] [--push-each-iteration] [--issue N] [--live | --copy]`, and you can pass any, all or none of them, except both `--live` and `--copy`. Those two choose how review agents read source files; without either, the [source view](/docs/configuration/review#source-views) setting decides.
 
     On the cloud tier, comment on the pull request's Conversation tab with the bare command:
 
@@ -41,7 +41,7 @@ The final chat report opens with a one-line result. On an approval-side outcome 
 
 Underneath the headline is the same report structure as a standalone review: the verdict, the findings and checklist items grouped by severity, issue compliance, and the verification-checklist tally in Run details. Each finding also carries what the loop decided about it — applied, pushed back, deferred, advisory or severity-calibrated. A finding the review itself moved to `Informational — Deferred`, such as one a confirmed stricter-than-criterion fix accounts for, is not sent to the fixer when the loop can match that report line to the finding; an unmatched line is noted and the finding keeps its original severity.
 
-The commits it made are on your branch, one per fix iteration.
+The commits it made are on your branch, one per fix iteration. Each holds the files that iteration's fixes changed, plus any file your commit hook adds: other work you staged stays staged and uncommitted, though your edit in a file a fix also changed is committed with the fix.
 
 <Note>
   This workflow does not post a formal GitHub review. Its verdict goes to chat. To get a merge signal on the pull request, run [Review](/docs/workflows/review) afterward — a separate, independent pass over the fixed head.
@@ -81,7 +81,7 @@ Where the fix commits end up depends on how you started the run.
 
 **Locally**, they stay on your branch and are not pushed. Add `--push-each-iteration` to push each completed iteration and the final loop state to the feature branch, which keeps the remote branch and its continuous integration runs current.
 
-**From a pull request comment**, the run pushes its fix commits to the pull request branch, so the fixes are on the pull request when the run finishes. You do not pass the flag, and could not — the workflow builds the command from the command word and the thread number alone, so any extra argument in a comment is ignored.
+**From a pull request comment**, the run pushes its fix commits to the pull request branch, so the fixes are on the pull request when the run finishes. You do not pass the flag, and could not: a comment with a flag, such as `--push-each-iteration` or `--live`, on its command line starts no run, and a flag on another line is ignored.
 
 <Note>
   Pushing never posts a verdict. It only moves commits. To get a merge signal, run [Review](/docs/workflows/review) afterward.

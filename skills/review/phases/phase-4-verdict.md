@@ -200,7 +200,9 @@ deletes handling of that input (a comment edit no tool reads does none); nothing
 (an outside caller, registration, language or framework convention); and
 `git grep --no-index -n -F -e '<text>' -e '<text>' -- {VIEW_HEAD}` for the code's bare name, then a
 part of that comment holding no `'` (a hit shows only that part), each single-quoted and never
-double-quoted, reading hidden and ignored files, prints the comment but no caller. No comment,
+double-quoted, reading hidden and ignored files, prints the comment but no caller. In a live run
+that search is `git grep -n -F -e '<text>' -e '<text>' <head SHA> --`, the files tracked at the
+reviewed head, and a hit's leading `<head SHA>:` is not part of its path. No comment,
 docstring or document on callers is evidence.
 Input a file, external format or process can supply without a code change is sendable: a lint,
 parser or guard keeps the coverage rule. A condition not shown leaves it unestablished: that search
@@ -252,8 +254,9 @@ contradicts another part of this change. A finding asserting such an artifact un
 every other Phase-3 finding about such an artifact, whatever its chip: read the symbol, command or
 code path it describes at `{VIEW_HEAD}/<stored_path>` (a base-state claim at
 `{VIEW_BASE}/<stored_path>`), with `<stored_path>` from that view's `inventory.json`, never the
-working tree. For a missing file run
+working tree; in a live run at the `read_path` its `{HEAD_INV}` (base: `{BASE_INV}`) entry gives. For a missing file run
 `grep -c -F '"path": "<JSON-escaped repository path>", "stored_path": null, "kind": "deleted"' <view-dir>/inventory.json`,
+in a live run on `{HEAD_INV}` or `{BASE_INV}` in place of `<view-dir>/inventory.json`,
 writing each `'` in the path as `'\''`: above 0 is proven absent; anything else is unread. It
 enters only when the check demonstrates a falsehood; an unread or inconclusive check leaves it as
 filed. The test never promotes an accurate mention of a still-present limitation or a valid
@@ -317,6 +320,23 @@ an INCONCLUSIVE item → APPROVE with notes.
 skip (`checklist_skipped` `"intentional"`) adds no checklist caveat.
 - **5 (note).** Two or more Phase-3 agents failed to return results → add "partial review
 coverage" inside the verdict's parenthetical.
+
+### 4.2.5 Live check
+
+Only when the setup record's `source_view` is `live` and this pass shows its verdict outside the
+run's own files — a standalone run, or `$WP` set — run, once every agent (a 4.1 re-dispatch
+included) has returned and 4.2 has settled the verdict, and before Phase 4's progress-comment
+write, 4.3 and 4.4:
+
+```bash
+.prflow/vendor/prflow/scripts/review-dirty-tree.sh live-check --run-dir <run_dir>
+```
+
+`status: unchanged` → continue. Anything else — `changed`, `not-live`, no or unreadable output, a
+refused or failed call — and this pass shows no verdict and restores nothing: a standalone run takes
+the root's no-verdict path, its reason the printed `notice`, else that the checkout could not be
+confirmed unchanged; a fix-loop entry still writes its return file, and its Phase 4 comment write
+takes Phase 0.3.5's no-verdict form, its reason the same.
 
 ### 4.3 Present the report
 

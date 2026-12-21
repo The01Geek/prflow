@@ -1,14 +1,16 @@
 ---
 name: review-and-fix
 description: Use when the user wants problems in a pull request or the current branch both found AND corrected — "review my changes and fix what's wrong", "clean up whatever the review turns up", "address the review feedback on this branch", "tidy this PR up before merge", "find and fix the issues here". Requires explicit fix intent; an unqualified request to review something goes to prflow:review instead.
-argument-hint: "[pr-number] [--push-each-iteration] [--issue N]"
+argument-hint: "[pr-number] [--push-each-iteration] [--issue N] [--live | --copy]"
 ---
 
 # /prflow:review-and-fix — Review, Fix, and Verify Loop
 
 You are the review-and-fix orchestrator. Run /prflow:review's review engine, fix the findings it surfaces, and re-run until the engine returns a clean verdict.
 
-Input: `$ARGUMENTS` may carry a PR number, `--push-each-iteration` and `--issue N`, in any combination. Only a bare numeric token binds `$PR_NUMBER`; the `--issue` value is `$ISSUE_OVERRIDE`. With no PR number, review and fix the current branch. Every PR-mode predicate and `gh` command reads `$PR_NUMBER`, never the raw `$ARGUMENTS`.
+Input: `$ARGUMENTS` may carry a PR number, `--push-each-iteration`, `--issue N`, and `--live` or `--copy`, in any combination. Only a bare numeric token binds `$PR_NUMBER`; the `--issue` value is `$ISSUE_OVERRIDE`. With no PR number, review and fix the current branch. Every PR-mode predicate and `gh` command reads `$PR_NUMBER`, never the raw `$ARGUMENTS`. `--live` binds `$SOURCE_VIEW` to `live`, `--copy` to `copy`, neither to `config`; given both, stop before any helper call and tell the user that `--live` and `--copy` cannot be used together.
+
+Notices. Each `notice` an engine return's `notices` lists, an `entry-close` prints or an entry's run folder's `engine-setup.json` holds (report an unreadable one in chat) is text for a person: show each distinct text once, unchanged, as the first lines of the final chat output, directly below line 1 when Loop Exit sets that line; under `progress_surface = workpad` also record each in its own `--reflection-kind note` call, files written like `loop-control.md` *Engine entry*'s failed-extension-load reflections (`notice-<entry>-<N>-<k>.md`, same retry rule).
 
 `--push-each-iteration` (default off): each fix iteration and Loop Exit run the gated base checkpoint and push, keeping the PR and CI current; without it fix commits stay local and the base is untouched. It never posts a GitHub verdict. Loop correctness uses local `HEAD` (with the PR head override), not pushed state.
 

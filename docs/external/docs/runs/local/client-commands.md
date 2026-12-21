@@ -54,14 +54,14 @@ Arguments follow the skill name, separated by spaces. Square brackets below mean
 | `prflow:spec` (alias `prflow:create-issue`) | `<user story>` | Turns a rough description into a written GitHub issue. `spec` is the preferred name; `create-issue` is a permanent alias that forwards to it. |
 | `prflow:story` | `[rough story]` | Interviews a product manager in product terms and files the user story as an issue for a developer to refine with `prflow:spec`. |
 | `prflow:implement` | `<issue-number>` | Turns an existing issue into a branch and a pull request. |
-| `prflow:review` | `[pr-number] [--issue N]` | Reviews a pull request or the current branch and reports a verdict. |
-| `prflow:review-and-fix` | `[pr-number] [--push-each-iteration] [--issue N]` | Reviews, applies fixes and repeats until the verdict is clean. |
+| `prflow:review` | `[pr-number] [--issue N] [--live \| --copy]` | Reviews a pull request or the current branch and reports a verdict. |
+| `prflow:review-and-fix` | `[pr-number] [--push-each-iteration] [--issue N] [--live \| --copy]` | Reviews, applies fixes and repeats until the verdict is clean. |
 | `prflow:pr-description` | `[issue-number]` | Writes or updates the pull-request description for the current branch. |
 | `prflow:docs` | none | Updates internal docs, external docs and release notes together. |
 | `prflow:docs-verify` | `<topic>` | Checks whether the documentation for one named topic is accurate. |
 | `prflow:retrospective-weekly` | none | Runs the weekly retrospective over recently merged pull requests. |
 | `prflow:init` | none | Scaffolds or refreshes this repository's `.prflow/` configuration. |
-| `prflow:optimize` | none | Audits the instruction files, skill extensions, configuration, memory and working environment that steer PRFlow runs, and applies only the edits, worktree clean-ups and auto-memory clean-ups you approve. |
+| `prflow:optimize` | none | Audits the instruction files, skill extensions, configuration, memory and working environment that steer PRFlow runs. It shows the evidence for each finding and explains what it could not verify. It applies only the edits, worktree clean-ups and auto-memory clean-ups you approve. |
 
 The narrower documentation commands `docs-sync-internal`, `docs-sync-external`, `docs-bootstrap-internal`, `docs-bootstrap-external` and `docs-release-notes` take no arguments either. See [Workflow Guides](/docs/workflows/index) for what each one produces.
 
@@ -69,6 +69,7 @@ The narrower documentation commands `docs-sync-internal`, `docs-sync-external`, 
   - **A bare number is a pull-request or issue number.** In `prflow:review` and `prflow:review-and-fix`, only a bare number binds the pull-request number. A number that follows `--issue` is never read as the pull-request number.
   - **Omit the number to work on the current branch.** `prflow:review`, `prflow:review-and-fix` and `prflow:pr-description` fall back to the branch you have checked out, compared against the configured base branch.
   - **`--issue N` names the issue whose acceptance criteria the review reads.** Use it when the pull request does not already point at the right issue.
+  - **`--live` or `--copy` chooses how review agents read source files for one run.** Without either, `prflow_review.source_view` decides; giving both is an error. See [Source Views](/docs/configuration/review#source-views).
   - **`--push-each-iteration` pushes each completed fix cycle, and the final loop state, to the feature branch.** Without it a local fix run commits but never pushes, so the fixes stay on your machine.
   - **`prflow:implement` needs an issue number.** It reads that issue's body as the specification.
 </Accordion>

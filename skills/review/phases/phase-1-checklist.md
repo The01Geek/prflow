@@ -51,7 +51,7 @@ Brief: {BRIEF_PATH}
 Output: <work-dir>/seeded.json
 ```
 
-With no brief, replace each prompt's `Brief:` line with `Brief: none` and `Head view: {VIEW_HEAD}`.
+With no brief, replace each prompt's `Brief:` line with `Brief: none` and `Head view: {VIEW_HEAD}`; in a live run add `Source view: live`, `Head inventory: {HEAD_INV}`, `Base inventory: {BASE_INV}`, the setup record's `copied_changed` and §0.2.8's live rules.
 
 When no command-shape table reached you (the local tier, where Agent calls return before their result), end the message, and each §1.2 or §1.3 retry message, with one foreground Bash call (timeout 600000 ms) naming its batches, plus `seeded` with a seed dispatch:
 

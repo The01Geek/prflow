@@ -155,7 +155,8 @@ defect, and to `imperfect` otherwise.
 
 Interim workpad states (`Setup`, `Discovering`, `Reproducing`, `Planning`,
 `Implementing`, `Reviewing`, `Review & Fix` with or without its
-`(iteration <N>/<M>)` suffix, `Documenting`) mean the run never reached Phase 4
+`(iteration <N>/<M>)` suffix, `Re-review <N>/<M>`, `Evaluating`, `Review due`,
+`Documenting`) mean the run never reached Phase 4
 — it is an incomplete run, not a quality issue. If `workpad_final_status` is one
 of those, print `{"skip": "incomplete run — workpad_final_status is <status>; skipping"}` and stop.
 

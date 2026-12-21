@@ -159,7 +159,7 @@ On Linux and macOS the default codec is already UTF-8, so this never applies.
 
 **Symptom:** installer output names a file as `PRESERVED`, and a new file appears beside it with a `.prflow-new` suffix.
 
-The installer could not prove the existing file was untouched since it wrote it, so it left your copy in place and wrote the new bytes to the sidecar.
+The installer could not prove the existing file was untouched since it wrote it, so it left your copy in place and wrote the new bytes to the sidecar. A later run that reports the file as `resolved` kept your version because it already offered that new version. To get the sidecar again, remove the file's entry from `offered` in `.prflow/install-manifest.json`, keep the file valid JSON, and re-run in apply mode.
 
 <Steps>
   <Step title="Compare the two files">

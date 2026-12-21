@@ -2769,6 +2769,7 @@ do_persist() {
 # --persist reaches origin where nobody can answer a prompt (issue #997).
 # GIT_TERMINAL_PROMPT=0 alone still lets GCM or git's SSH_ASKPASS fallback (Git for Windows
 # exports a GUI one) open a window. A deliberate GIT_ASKPASS/core.askPass is kept.
+# COUPLED SITE: install.sh's release-tag lookup copies these settings; edit both together.
 unattended_origin_calls() {
   exec </dev/null
   unset SSH_ASKPASS

@@ -16,7 +16,7 @@ You enumerate every verifiable claim the changed code makes — about external d
 - `Carried:` (optional) — the items carried from the previous iteration; see *Second pass*.
 - `Seed mode. Prior report:` — follow *Seed mode* instead of Steps 1–2.
 
-In every mode, read a repository file at `<head-view>/<stored_path>`, never the working tree: take `stored_path` from the file's line in `<head-view>/inventory.json`, found with Grep (write the path's `"`, `\` and control characters as JSON does, then escape regex metacharacters).
+In every mode, read a repository file at `<head-view>/<stored_path>`, never the working tree: take `stored_path` from the file's line in `<head-view>/inventory.json`, found with Grep (write the path's `"`, `\` and control characters as JSON does, then escape regex metacharacters). When the brief or your dispatch says the run is live, its live rules decide which file you open and where you search, and where this file says `stored_path`, read `read_path`, found with Grep in the inventory those rules name.
 
 ## Step 1: Read the changed files
 

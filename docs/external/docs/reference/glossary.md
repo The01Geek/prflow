@@ -69,7 +69,7 @@ Use this glossary to read PRFlow's own output without knowing how the product is
 
 **Review-and-fix loop**: A bounded cycle that reviews a candidate, verifies findings, commits authorized fixes and reviews the result again. It stops after five iterations by default, and reports its latest verdict when it does.
 
-**Run status**: The status on a workpad saying where a run is. In order: Setup, Discovering, Reproducing, Planning, Implementing, Review & Fix (which can show the review-and-fix iteration, such as Review & Fix (iteration 2/5)), Documenting, then Complete. Blocked, Failed and Cancelled are the ways a run ends early. Each word carries a glyph — 🚀 for any status still running, 🎉 Complete, 👎 Blocked, 💥 Failed and 🛑 Cancelled.
+**Run status**: The status on a workpad saying where a run is. In order: Setup, Discovering, Reproducing, Planning, Implementing, Review & Fix (which can show the review-and-fix iteration, such as Review & Fix (iteration 2/5)), Evaluating (after a review loop), Review due and Re-review (such as Re-review 1/5, when the run reviews its fixes again), Documenting, then Complete. Blocked, Failed and Cancelled are the ways a run ends early. Each word carries a glyph — 🚀 for any status still running, 🎉 Complete, 👎 Blocked, 💥 Failed and 🛑 Cancelled.
 
 **Scope-acknowledged finding**: A review finding deliberately left unfixed in this pull request and recorded in the pull-request body with a follow-up issue. The next review lists it in its Deferrals section; the deferral does not lower the finding's weight.
 

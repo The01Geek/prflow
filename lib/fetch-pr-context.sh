@@ -146,13 +146,15 @@ devflow_issue_from_branch() {
 # 1. GitHub's linkage. A wrong-typed `closingIssuesReferences` makes the jq read
 #    fail; that is a miss, not an abort.
 ISSUE_FROM_CLOSING="$(echo "$CLOSING_JSON" | "$DEVFLOW_JQ" -r '.[0].number // empty' 2>/dev/null || true)"
-# 2. The body keyword, matched case-insensitively on the leftmost occurrence.
+# 2. The body keyword. Keep the pattern ANSI-C quoted in a variable: inline, a
+#    bracket's `\t` matches the letter `t`, not a tab.
 ISSUE_FROM_BODY=""
+_BODY_KEYWORD_RE=$'(^|[^A-Za-z0-9_])(Closes|Fixes|Resolves)[ \t]+#([0-9]+)'
 _NOCASE_WAS_SET=0
 if shopt -q nocasematch; then _NOCASE_WAS_SET=1; fi
 shopt -s nocasematch
-if [[ "$BODY" =~ (Closes|Fixes|Resolves)[[:space:]]+#([0-9]+) ]]; then
-    ISSUE_FROM_BODY="${BASH_REMATCH[2]}"
+if [[ "$BODY" =~ $_BODY_KEYWORD_RE ]]; then
+    ISSUE_FROM_BODY="${BASH_REMATCH[3]}"
 fi
 if [ "$_NOCASE_WAS_SET" -eq 0 ]; then shopt -u nocasematch; fi
 # 3./4. The configured prefix, then the bare `issue-<N>-<slug>` shape.
