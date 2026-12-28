@@ -18,7 +18,7 @@
     "claude_model": {
       "type": "string",
       "description": "Claude model for AI-powered workflows (individual workflows may override).",
-      "default": "claude-opus-5-5"
+      "default": "claude-opus-5-6"
     },
     "prflow_version": {
       "type": "string",
@@ -742,7 +742,7 @@
         },
         "node_version": {
           "type": "string",
-          "description": "setup-node runs ONLY if non-empty. Set it (e.g. '20') if your project's tests/build need Node. When set, npm/yarn/pnpm download caching is enabled automatically IF a lockfile (package-lock.json / yarn.lock / pnpm-lock.yaml / npm-shrinkwrap.json) is present in the directory named by node_working_directory (the repo root by default)."
+          "description": "Node project detection fills a missing or empty version with '24' and keeps saved versions. setup-node requires a nonempty version string. When set, npm/yarn/pnpm download caching is enabled automatically if a lockfile (package-lock.json / yarn.lock / pnpm-lock.yaml / npm-shrinkwrap.json) is present in the directory named by node_working_directory (the repo root by default)."
         },
         "node_working_directory": {
           "type": "string",

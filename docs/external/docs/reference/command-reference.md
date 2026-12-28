@@ -34,7 +34,7 @@ PRFlow also ships internal skills that it dispatches on its own, such as the sta
 
 | Command and Arguments | Purpose | Where It Runs | What It Can Change | Expected Result |
 | --- | --- | --- | --- | --- |
-| `init` | Scaffold or refresh repository configuration and check prerequisites. | Local | Writes configuration and approved setup files. | Updated configuration with your existing values preserved, plus any prerequisite gaps it found. |
+| `init` | Scaffold or refresh repository configuration and check prerequisites. | Local | Writes configuration and approved setup files. | Updated configuration, plus any prerequisite gaps it found. |
 | `spec <user story>` | Turn a rough request into an approved GitHub issue. The canonical issue-drafting command. | Local | Creates one issue, only after you approve the draft. | An approved issue. It is ready to implement when its Blocked section holds no unresolved decision. |
 | `story [rough story]` | Interview a product manager in product terms and file the user story as an issue for a developer to refine with `spec`. | Local | Creates one issue, only after you approve the draft, and tries to apply the `PRFlow` label. Posts no implement command. | A story issue naming any unanswered subject as an open question. |
 | `create-issue <user story>` | Permanent alias for `spec` — turn a rough request into an approved GitHub issue. Prefer `spec` for new work. | Local | Creates one issue, only after you approve the draft. | An approved issue. It is ready to implement when its Blocked section holds no unresolved decision. |

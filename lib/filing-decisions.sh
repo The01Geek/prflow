@@ -15,8 +15,8 @@
 #   devflow_filing_cap_verdict  — which cap (if any) withholds one pattern
 #   devflow_liveness_warning    — the `liveness:` line actionable-patterns.sh
 #                                 wrote to stderr, for the report's liveness line
-#   devflow_declined_refiled    — the filed slugs whose meta-issue was previously
-#                                 closed NOT_PLANNED (a re-raised won't-fix)
+#   devflow_duplicate_check_list — the open and not-planned retrospective issues
+#                                 Stage B compares its findings with
 #   devflow_annotate_patterns   — per-pattern filing_outcome / withheld_by on the
 #                                 unfiltered view the report renders
 #   devflow_open_filed_total    — the max_open_issues comparand
@@ -121,7 +121,6 @@ devflow_liveness_warning() {
     local capture="${1:-}"
     # An absent/unreadable capture is not evidence that nothing is suppressed —
     # Step 6 may have aborted, or `.prflow/tmp/` may not have been creatable.
-    # Same sentence devflow_declined_refiled uses for the same reason.
     if [ -z "$capture" ] || [ ! -r "$capture" ]; then
         echo "::warning::filing-decisions: the liveness capture '${capture}' is missing or unreadable — the report's liveness section will be omitted, which is NOT evidence that nothing is suppressed" >&2
         return 0
@@ -135,55 +134,39 @@ devflow_liveness_warning() {
     return 0
 }
 
-# devflow_declined_refiled <overrides-path> <filed-slugs-json>
+# devflow_duplicate_check_list <overrides-path> <repo> <titles-file>
 #
-# Prints a JSON array of the slugs filed this run whose lifecycle record already
-# held a meta-issue entry closed NOT_PLANNED — a maintainer's won't-fix the
-# lifecycle deliberately re-raises on recurrence (issue #788). The report names
-# each one alongside the one durable off-switch, so the decision is re-raised
-# visibly rather than silently overridden.
+# Prints the list Stage B's duplicate check reads: one element per meta-issue
+# entry in <repo> whose reconciled state is `filed` or `declined` NOT_PLANNED,
+# shaped {number, key, category, state: "open"|"declined", title?}. The title
+# comes from <titles-file>, a JSON array of {number, title}; an entry it gives
+# no string title carries no `title` key.
 #
-# DUPLICATE is excluded deliberately: it is also a `declined` transition, but a
-# duplicate closure records no won't-fix judgement to re-raise.
-#
-# The overrides file must be read BEFORE the run's own filings are appended,
-# otherwise the entry this run just wrote (state `filed`) is all that is seen.
-# Prints `[]` on any unreadable/malformed input — the section is omitted rather
-# than the run aborted.
-devflow_declined_refiled() {
-    local ov="${1:-}" filed_json="${2:-[]}"
-    local _dr_out
-    if [ -z "$ov" ] || [ ! -r "$ov" ]; then
-        echo "::warning::filing-decisions: the overrides file '${ov}' is missing or unreadable — the report's won't-fix re-raise section will be omitted, which is NOT evidence that nothing was re-raised" >&2
-        printf '[]\n' ; return 0
+# Prints nothing and returns 1 when an operand is missing, empty or unreadable, or
+# jq cannot read one:
+# a partial list reads as "no earlier issue proposes this change".
+devflow_duplicate_check_list() {
+    local ov="${1:-}" repo="${2:-}" titles="${3:-}" _dc_out
+    if [ ! -s "$ov" ] || [ ! -r "$ov" ] || [ -z "$repo" ] || [ -z "$titles" ] || [ ! -r "$titles" ]; then
+        echo "::error::filing-decisions: cannot build the duplicate-check list (overrides='${ov}', repo='${repo}', titles='${titles}')" >&2
+        return 1
     fi
-    # `.` inside the select() below is the SLUG STRING, not the document, so the
-    # record lookup binds the root first. Without $root the lookup reads
-    # `null.patterns`, every select() is false, and the section silently never
-    # renders — the same dead-wiring failure this helper exists to close.
-    # jq's own stderr is NOT captured or suppressed — it flows straight to the
-    # caller's stderr, so its diagnostic survives without this helper writing a
-    # temp file. That keeps the "no writes outside stdout" property above true.
-    _dr_out="$("$DEVFLOW_JQ" -c --argjson filed "$filed_json" '
-        . as $root
-        | [ $filed[]
-            | . as $slug
-            | select(
-                (($root.patterns // {})[$slug].meta_issues // [])
-                | any(.state == "declined" and .state_reason == "NOT_PLANNED")
-              )
-          ]' "$ov")" || {
-        # This section IS genuinely optional (a run that re-raised no won't-fix
-        # pattern renders none), so a degrade to `[]` is the right shape here —
-        # but it must not be SILENT: an empty section from a jq failure and one
-        # from a genuinely empty result are indistinguishable to the reader, and
-        # the won't-fix re-raise is precisely the decision this design promises to
-        # surface rather than bury. Say why it is empty (jq's own message has
-        # already reached stderr on its own).
-        echo "::warning::filing-decisions: could not derive the won't-fix re-raise list from ${ov} — the report's re-raised section will be omitted, which is NOT evidence that nothing was re-raised" >&2
-        printf '[]\n' ; return 0
+    _dc_out="$("$DEVFLOW_JQ" -c --arg repo "$repo" --slurpfile t "$titles" '
+        def nk: if type == "number" and . == floor then floor else . end | tostring;
+        ($t[0] | map({key: (.number | nk), value: .title}) | from_entries) as $tm
+        | [ (.patterns // {}) | to_entries[] | .key as $k | .value.category as $cat
+            | (.value.meta_issues // [])[]
+            | select(.repo == $repo
+                     and (.state == "filed" or (.state == "declined" and .state_reason == "NOT_PLANNED")))
+            | {number, key: $k, category: $cat,
+               state: (if .state == "filed" then "open" else "declined" end)}
+              + (($tm[.number | nk]) as $title
+                 | if ($title | type) == "string" then {title: $title} else {} end)
+          ] | sort_by(.number)' "$ov")" && [ -n "$_dc_out" ] || {
+        echo "::error::filing-decisions: could not build the duplicate-check list from ${ov} — the record set or the titles file is malformed" >&2
+        return 1
     }
-    printf '%s\n' "$_dr_out"
+    printf '%s\n' "$_dc_out"
 }
 
 # devflow_annotate_patterns <patterns-full-json-file> <filed-json> <withheld-json>
@@ -202,8 +185,7 @@ devflow_declined_refiled() {
 # prints "withheld by `<cap>`" from that field and a `filing_outcome` of
 # "withheld" beside it would render the word twice on the same line.
 #
-# FAILS LOUD, and prints NOTHING on failure — deliberately unlike
-# `devflow_declined_refiled` above. That section is optional; this one is not.
+# FAILS LOUD, and prints NOTHING on failure, never a degraded `[]`.
 # The pattern view is the report's substance, and Step 9 guards it with
 # `: "${PATTERNS_JSON:?…}"`, which tests for the EMPTY STRING. A degrade to `[]`
 # would sail straight through that guard, `render-report.sh` would compute
@@ -213,11 +195,11 @@ devflow_declined_refiled() {
 devflow_annotate_patterns() {
     local patterns_file="${1:-}" filed_json="${2:-[]}" withheld_json="${3:-[]}"
     local _ap_out
-    if [ -z "$patterns_file" ] || [ ! -r "$patterns_file" ]; then
-        echo "::error::filing-decisions: the pattern view '${patterns_file}' is missing or unreadable — printing nothing so the caller's guard aborts the run rather than rendering an empty pattern section as a quiet week" >&2
+    if [ ! -s "$patterns_file" ] || [ ! -r "$patterns_file" ]; then
+        echo "::error::filing-decisions: the pattern view '${patterns_file}' is missing, empty or unreadable — printing nothing so the caller's guard aborts the run rather than rendering an empty pattern section as a quiet week" >&2
         return 1
     fi
-    # jq's stderr flows through to the caller (see the sibling note above).
+    # jq's stderr flows through to the caller.
     _ap_out="$("$DEVFLOW_JQ" -c \
       --argjson filed "$filed_json" \
       --argjson withheld "$withheld_json" '

@@ -21,7 +21,7 @@
         "Bash(rollup:*)",
         "Bash(esbuild:*)"
       ],
-      "setup": { "node_version": "20" }
+      "setup": { "node_version": "24" }
     },
     "go": {
       "markers": ["go.mod"],

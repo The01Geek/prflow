@@ -83,6 +83,8 @@ A run audits and files a pattern only when at least one of its occurrences merge
 
 A pattern with missing evidence is withheld rather than filed on a guess, and the report names which cap withheld what, so a withheld pattern is visible rather than silently dropped.
 
+When the run recognizes that a finding repeats a change one of the retrospective's open issues already proposes, it posts the finding as a recurrence comment on that issue instead of filing it again. When it recognizes a repeat of a change one of its issues proposed and you closed as not planned, the new issue's description opens with a link to that earlier issue, so you can reverse your decision or close the new issue. The caps above apply to both.
+
 Each filed issue proposes the smallest change that could stop the problem happening again. The run is instructed not to propose a change to a file your repository does not maintain itself, such as PRFlow's vendored copy under `.prflow/vendor/prflow/`, a file PRFlow's install or init overwrites without keeping your edits (for example `.prflow/config.schema.json`), or an installed file whose local edit PRFlow's install check refuses until you re-run the installer; when it is unsure, it treats the file as yours. When a failure comes from PRFlow, the run proposes a change to your own setup that avoids it, for example a configuration key or a skill extension, or drops that part of the pattern and names it, with the reason, in the run's report, filing nothing for a pattern with no part left.
 
 <Note>

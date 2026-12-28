@@ -33,7 +33,7 @@ At minimum, review:
 
 The installed implement, command and retrospective workflows also load plugins from the default branch's committed `.claude/settings.json`: every `enabledPlugins` entry set to `true` whose marketplace is `claude-plugins-official`, `devflow-marketplace`, or a GitHub marketplace declared with a non-empty `repo` in the same file's `extraKnownMarketplaces`, together with the MCP servers those plugins bring. Entries from any other marketplace are skipped. Loading a plugin does not grant its tools, so keep plugins a cloud run does not need in user or local settings instead.
 
-Running `/prflow:init` after an installation or an upgrade is recommended. It adds newly scaffolded settings without replacing values you already set, detects common project tools, and — when the config enables a workflow tier — runs `install.sh --apply` itself to place or refresh the cloud-tier `.github/workflows/` files, so you can initialize and install the workflows in one step.
+Running `/prflow:init` after an installation or an upgrade is recommended. It adds newly scaffolded settings, detects common project tools, and — when the config enables a workflow tier — runs `install.sh --apply` itself to place or refresh the cloud-tier `.github/workflows/` files, so you can initialize and install the workflows in one step.
 
 ## Provision the Runtime
 

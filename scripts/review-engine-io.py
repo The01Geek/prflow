@@ -79,7 +79,9 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                    `shadow` entry), the rejection lines `normalize-verdicts.py prepare`
                    counts with their reading rule (every entry kind, only when a line
                    counts; the output's `rejections` gives those lines and the
-                   uncounted case) and prior findings (a `primary` entry at iteration >= 2
+                   uncounted case), the installer-bookkeeping rules file's text (every entry
+                   kind, when normalize-verdicts.py's `changes_install_manifest` holds; a failure
+                   to load it adds a warning and no text) and prior findings (a `primary` entry at iteration >= 2
                    only; shadow briefs withhold that handoff, without isolating reads). Criteria
                    render as unavailable when `criteria.json` cannot be read as a JSON
                    array, holds an item without text, or holds a different number of
@@ -1597,6 +1599,22 @@ def _brief_rejections(setup, root, warnings):
     return counted(pr, state, lines)
 
 
+def _brief_installer(files, warnings):
+    """The installer-bookkeeping rules' paragraphs; [] when `files` does not trigger them, or with
+    a warning when they cannot be loaded."""
+    rules, why = _sibling_attrs('normalize-verdicts.py', 'changes_install_manifest', '_rule_paragraphs', '_Refusal')
+    if not why:
+        changed, paragraphs, refusal = rules
+        if not changed(files):
+            return []
+        try:
+            return paragraphs()['installer']
+        except refusal as exc:
+            why = exc.detail
+    warnings.append(f'installer-bookkeeping note unread: {why}')
+    return []
+
+
 def _brief_copied(copied, warnings):
     """The live brief's lines on the setup record's `copied_changed`."""
     try:
@@ -1694,6 +1712,9 @@ def cmd_brief(args):
     if rejections:
         out += ['', '## Rejected findings', '', BRIEF_REJECTIONS, '', '<rejected-findings>',
                 *(_brief_data(f'- {line}') for line in rejections), '</rejected-findings>']
+    installer = _brief_installer(setup.get('files'), warnings)
+    if installer:
+        out += ['', '## Installer bookkeeping', '', '\n\n'.join(installer)]
     prior = 'none'
     if args.prior_findings and (args.entry_kind != 'primary' or int(args.iteration) < 2):
         at = f' at iteration {args.iteration}' if args.entry_kind == 'primary' else ''

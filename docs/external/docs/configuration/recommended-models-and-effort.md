@@ -7,9 +7,9 @@ These recommendations cover the session you start a command in. `/prflow:help` r
 
 | **Command** | **Model** | **Effort** |
 | --- | --- | --- |
-| `spec` | Opus 5.5 (`claude-opus-5-5`) | `high` or above |
-| `implement` | Opus 5.5 (`claude-opus-5-5`) | `low`; `medium` for exceptionally complex implementations |
-| `optimize` | Opus 5.5 (`claude-opus-5-5`) | `high` or above |
+| `spec` | Opus 5.6 (`claude-opus-5-6`) | `high` or above |
+| `implement` | Opus 5.6 (`claude-opus-5-6`) | `low`; `medium` for exceptionally complex implementations |
+| `optimize` | Opus 5.6 (`claude-opus-5-6`) | `high` or above |
 
 Commands without a row have no recommendation.
 
@@ -17,7 +17,7 @@ Commands without a row have no recommendation.
 
 Models are compared by family, from least to most capable: Haiku, then Sonnet, then Opus, then Fable.
 
-Effort levels, from lowest to highest: `low`, `medium`, `high`, `xhigh`, `max`. Opus 5.5 defaults to `medium`, which is above the `implement` recommendation. Change the level for a session with `/effort`.
+Effort levels, from lowest to highest: `low`, `medium`, `high`, `xhigh`, `max`. Opus 5.6 defaults to `medium`, which is above the `implement` recommendation. Change the level for a session with `/effort`.
 
 PRFlow subagents that set their own model are not governed by the session model.
 

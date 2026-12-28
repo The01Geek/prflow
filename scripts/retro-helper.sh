@@ -6,10 +6,12 @@
 #
 # Invoked as a bare granted path with a fixed LITERAL subcommand token; it reads inputs
 # from fixed .prflow/** files (mostly .prflow/tmp/**, plus .prflow/learnings/overrides.json
-# for the open-filed counts), calls the owning library function with all shell work done
+# for the open-filed counts and the duplicate-check list, whose subcommand also reads issue
+# titles from GitHub), calls the owning library function with all shell work done
 # internally, writes the function's stdout bytes to a fixed output file (except
 # audit-dispatch-ok, a pure predicate whose caller reads only the exit status), and
-# propagates the function's exact exit status. Only `learnings-persist [--report]` and
+# propagates the function's exact exit status (duplicate-check-list exits from its own
+# checks). Only `learnings-persist [--report]` and
 # `dismiss <pattern-key>` take an argument; the learnings-* and dismiss subcommands also
 # read and write the telemetry branch, and dismiss and learnings-migrate print to stdout
 # instead of an output file.
@@ -113,16 +115,33 @@ case "$SUB" in
     devflow_liveness_warning "$IN" > "$OUT"; rc=$?
     exit "$rc" ;;
 
-  declined-refiled)
-    OV="$TMP_DIR/overrides-prefiling.json"
-    FILED="$SCRATCH/declined-refiled-filed.json"
-    OUT="$SCRATCH/declined-refiled-out.json"
-    require_file "$OV" "overrides-prefiling"
-    require_file "$FILED" "declined-refiled filed-slugs"
-    _filed_json="$(read_file "$FILED")"
-    source_lib "$LIB_DIR/filing-decisions.sh" devflow_declined_refiled
-    devflow_declined_refiled "$OV" "$_filed_json" > "$OUT"; rc=$?
-    exit "$rc" ;;
+  duplicate-check-list)
+    OV="$BASE/.prflow/learnings/overrides.json"
+    OUT="$TMP_DIR/duplicate-check-list.json"
+    TITLES="$SCRATCH/duplicate-check-titles.json"
+    DIAG="$SCRATCH/duplicate-check-list-diag.txt"
+    rm -f "$OUT"; : > "$DIAG"
+    dup_fail() { printf '%s' "$1" > "$DIAG"; rm -f "$OUT"; echo "::warning::retro-helper: duplicate-check-list: $1" >&2; exit "${2:-1}"; }
+    [ -s "$OV" ] && [ -r "$OV" ] || dup_fail "the learnings overrides file '$OV' is missing, empty or unreadable" 2
+    # shellcheck source=../lib/repo-identity.sh
+    . "$LIB_DIR/repo-identity.sh" || dup_fail "lib/repo-identity.sh could not be sourced"
+    REPO="$(devflow_resolve_repo)" || dup_fail "the run's repository could not be resolved"
+    printf '%s' "lib/filing-decisions.sh could not be sourced or lacks devflow_duplicate_check_list" > "$DIAG"
+    source_lib "$LIB_DIR/filing-decisions.sh" devflow_duplicate_check_list
+    : > "$DIAG"
+    if ! "$DEVFLOW_GH" issue list --repo "$REPO" --label Retrospective --state all --limit 1000 \
+           --json number,title > "$TITLES" 2> "$SCRATCH/duplicate-check-titles.err"; then
+      _dc_err=""
+      while IFS= read -r _l || [ -n "$_l" ]; do [ -z "$_l" ] || _dc_err="${_dc_err:+$_dc_err; }$_l"; done < "$SCRATCH/duplicate-check-titles.err"
+      printf '%s' "the title read (gh issue list) failed: ${_dc_err:-it printed no error}" > "$DIAG"
+      printf '[]' > "$TITLES"
+    elif ! "$DEVFLOW_JQ" -e 'type == "array" and all(.[]; type == "object")' "$TITLES" >/dev/null 2>&1; then
+      printf '%s' "the title read (gh issue list) returned no JSON array of issues" > "$DIAG"
+      printf '[]' > "$TITLES"
+    fi
+    devflow_duplicate_check_list "$OV" "$REPO" "$TITLES" > "$OUT" \
+      || dup_fail "the list could not be built from the lifecycle records"
+    exit 0 ;;
 
   annotate-patterns)
     PF="$TMP_DIR/patterns-full.json"

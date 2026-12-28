@@ -123,7 +123,7 @@ Review the diff before you commit it:
 git diff .prflow/config.json
 ```
 
-Backfill adds newly scaffolded keys. It does not replace existing values or arrays. A new default can expose a feature for discovery without enabling every execution path. Read [Settings](/docs/configuration/settings) before you change one.
+Backfill adds newly scaffolded keys. A new default can expose a feature for discovery without enabling every execution path. Read [Settings](/docs/configuration/settings) before you change one.
 
 </Accordion>
 

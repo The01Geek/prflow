@@ -71,16 +71,15 @@ gh auth status
 
 If it fails, tell the user to run `gh auth login` and stop.
 
-Prepare the scratch directory. This also removes prior-run scratch, so a run can never read another run's stale bundle, output, or overrides snapshot:
+Prepare the scratch directory and remove prior-run scratch:
 
 ```bash
 mkdir -p .prflow/tmp
 rm -f .prflow/tmp/new-entries.jsonl
 # Remove prior-run scratch with `find … -delete`, not a bare `rm -f <glob>` (which
 # aborts under zsh's nomatch and leaves every pattern uncleaned). Name here every file
-# a later step reads back by path: readers guard input by readability alone, so a
-# surviving readable copy renders the report from stale state.
-find .prflow/tmp -maxdepth 1 -type f \( -name 'result-*.json' -o -name 'pr-*.context.json' -o -name 'overrides-prefiling.json' -o -name 'patterns.json' -o -name 'patterns-full.json' -o -name 'patterns.stderr' \) -delete 2>/dev/null
+# a later step reads back by path whose writer may not run.
+find .prflow/tmp -maxdepth 1 -type f \( -name 'result-*.json' -o -name 'pr-*.context.json' -o -name 'duplicate-check-list.json' -o -name 'patterns.json' -o -name 'patterns-full.json' -o -name 'patterns.stderr' -o -name 'report.md' \) -delete 2>/dev/null
 # Clear the depth-2 wrapper output dir too: those outputs are read back by path, some
 # without gating on the wrapper's exit, so a surviving stale copy would fail open.
 rm -rf .prflow/tmp/retro-helper 2>/dev/null || true
@@ -365,15 +364,6 @@ wholesale reconcile failure exits non-zero and aborts the derivation, fail-close
   exit 1
 }
 cat .prflow/tmp/patterns.stderr >&2 || true
-# Snapshot the post-reconcile, PRE-FILING overrides file for Step 9's won't-fix
-# re-raise read — AFTER the reconcile and BEFORE any filing. Take it here, not in
-# Step 8c, which is skipped when nothing is actionable. Remove the destination first:
-# a stale surviving file renders the section from state this run never took.
-rm -f .prflow/tmp/overrides-prefiling.json
-cp .prflow/learnings/overrides.json .prflow/tmp/overrides-prefiling.json || {
-  echo "::error::retrospective Step 6: could not snapshot the pre-filing overrides file — aborting rather than letting Step 9 render its won't-fix re-raise section from a stale or absent snapshot" >&2
-  exit 1
-}
 # --full: the unfiltered view (every state, below-threshold and suppressed) the report renders.
 "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/actionable-patterns.sh \
   .prflow/learnings/retrospectives.jsonl \
@@ -495,8 +485,8 @@ truncations=() # will hold {tag, delivered, total, selected} objects — one per
 
 For each actionable pattern, a Stage B subagent returns a ranked `findings` array
 (at most three sub-patterns), and the orchestrator files **one GitHub issue per
-selected finding** via `meta-issue.sh` — under an opaque `<category>-<subslug>`
-filing key composed by the composer. Which findings become filings is decided by
+selected finding** via `meta-issue.sh` — under its `existing_issue`'s
+record key or an opaque `<category>-<subslug>` key. Which findings become filings is decided by
 `lib/select-findings.sh`, the owner of that decision on the findings-array path;
 the legacy `{title, body}` shape never reaches it and derives its own cap verdict in
 8c. That legacy shape carries no projection disposition, so 8c's projection gate
@@ -672,6 +662,18 @@ dispatches. **A pattern whose `dispatch` is `0` — a selector failure, or no bu
 delivered — is excluded from the 8b dispatch set and from the 8c filing set alike;
 its blocker is what the run report carries for it.**
 
+After the loop, when at least one pattern's `dispatch` is `1`, build the duplicate-check list once:
+
+```bash
+.prflow/vendor/prflow/scripts/retro-helper.sh duplicate-check-list || "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/retro-helper.sh duplicate-check-list || true
+DUP_DIAG=$(cat .prflow/tmp/retro-helper/duplicate-check-list-diag.txt 2>/dev/null || true)
+if [ ! -s .prflow/tmp/duplicate-check-list.json ]; then
+    skip_records+=("Duplicate check did not run: ${DUP_DIAG:-the helper wrote no list and no reason}"); echo "no duplicate-check list"
+elif [ -n "$DUP_DIAG" ]; then
+    skip_records+=("Duplicate check ran without titles: $DUP_DIAG")
+fi
+```
+
 #### 8b — Dispatch all Stage B subagents concurrently
 
 Issue **one Agent call per pattern whose `dispatch` is `1`, all in a single
@@ -691,6 +693,7 @@ Each dispatched subagent's prompt:
 > the authoritative full list of occurrence PRs.
 >
 > Pattern metadata is on disk at the absolute path `<REPO_ROOT>/.prflow/tmp/pattern-<slug>.json` — read it with your file-read tool.
+> The duplicate-check list is on disk at the absolute path `<REPO_ROOT>/.prflow/tmp/duplicate-check-list.json` — read it with your file-read tool.
 >
 > Consumer prompt-extension handoff: your extension file for this skill is at the
 > absolute path `<REPO_ROOT>/.prflow/skill-extensions/retrospective-audit.md`.
@@ -712,10 +715,10 @@ Resolve `<REPO_ROOT>` and `<PLUGIN_ROOT>` before dispatch (by-value handoff). As
 Step 4, a subagent resolves no anchor of its own, so you (the orchestrator) resolve
 both and substitute them into the handoff sentences above:
 
-- `<REPO_ROOT>` — `git rev-parse --show-toplevel` (the pattern-metadata path and the prompt-extension path).
+- `<REPO_ROOT>` — `git rev-parse --show-toplevel`.
 - `<PLUGIN_ROOT>` — resolved exactly as in Step 4, with the first handoff sentence's anchor-relative path to the brief resolved at emission too.
 
-Append the sentences unconditionally, run no probe, and read no extension file
+Leave out the duplicate-check sentence when the 8a fence printed `no duplicate-check list`. Append the other sentences unconditionally, run no probe, and read no extension file
 yourself — no extension content enters this orchestrator's context. `<PLUGIN_ROOT>` names
 a bundled helper the child executes (`[[PLUGIN_ROOT]]/scripts/run-jq.sh`), so the
 child's tier must grant that helper.
@@ -776,10 +779,6 @@ count to `0`: `devflow_filing_cap_verdict` reads the empty operand as
 `invalid-operand` and withholds, whereas a laundered `0` would report an empty
 backlog and file straight past both caps.
 
-The pre-filing overrides snapshot Step 9 reads (`.prflow/tmp/overrides-prefiling.json`)
-is taken in Step 6, not here — Step 8 is skipped when nothing is actionable, while
-Step 9 reads it unconditionally.
-
 For each `(pattern, result)` pair, bind `$STATUS` once — the operand both
 `select-findings.sh` and the legacy cap check key the `regressed` bypass off. An
 unbound `$STATUS` expands empty, leaving the bypass dead at runtime:
@@ -793,15 +792,18 @@ case "$STATUS" in
 esac
 ```
 
-Dispatch on the Stage B result's SHAPE. Write the subagent's raw
+Dispatch on the Stage B result's SHAPE. Write the subagent's
 result to `.prflow/tmp/result-${SLUG}.json` with the **Write tool** first (it can
 contain quotes, backticks, newlines, and `$` — never interpolate it inline into a
-shell command). Then:
+shell command). As you write it, when a finding carries no `existing_issue` and
+proposes the same change as an issue this run already filed, set its `existing_issue`
+to that issue's number (a JSON integer); set none when unclear, and keep a number
+Stage B set. Then:
 
 - A result carrying a `findings` array → the normal path. `lib/select-findings.sh`
-  is the owner of the selection on this path: it composes and legality-checks
-  each `<category>-<subslug>` key through the composer, aliases a churned subslug onto
-  an existing lifecycle record of the same category (equal token set), ranks by
+  is the owner of the selection on this path: it resolves each finding's
+  `existing_issue` to a lifecycle record or composes its `<category>-<subslug>`
+  key, legality-checks the key, ranks by
   descending evidence-PR count and truncates to the top three, and asks
   `devflow_filing_cap_verdict` for each finding's cap decision (passing the
   running `filed_this_run`). You do
@@ -831,7 +833,7 @@ if [ ! -x "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner report
 elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -e '(.findings | type) == "array"' < ".prflow/tmp/result-${SLUG}.json" >/dev/null 2>&1; then
     # ── Findings-array path: select-findings owns the selection ──
     EXT_UNREADABLE=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.extension_unreadable // empty' < ".prflow/tmp/result-${SLUG}.json")
-    [ -n "$EXT_UNREADABLE" ] && echo "::warning::retrospective Stage B (pattern ${SLUG}): consumer prompt extension for retrospective-audit not fully read: ${EXT_UNREADABLE}" >&2
+    [ -n "$EXT_UNREADABLE" ] && skip_records+=("Pattern ${SLUG}: Stage B could not read an input: ${EXT_UNREADABLE}")
     while IFS= read -r _dr; do skip_records+=("Pattern ${SLUG}: Stage B dropped $_dr"); done < <("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.dropped // [] | if type == "array" then .[] | "sub-pattern \(.subslug? // "unnamed") under its outside-the-repository rule: \(.reason? // "no reason given")" else "sub-patterns, but its dropped value is not a list" end | gsub("\\s+"; " ")' < ".prflow/tmp/result-${SLUG}.json")
     if [ "$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.findings | length' < ".prflow/tmp/result-${SLUG}.json")" -eq 0 ]; then
         skip_records+=("Pattern ${SLUG}: Stage B returned an empty findings array — nothing to file for this pattern")
@@ -902,25 +904,25 @@ elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in 
                     skip_records+=("Pattern ${SLUG}: select-findings selected 0 findings to file (no cap withhold, no top-three truncation) — every returned finding was individually dropped; see its stderr breadcrumbs for which check")
                 fi
                 _pattern_filed=0   # reset PER PATTERN — a stale 1 from the previous pattern
-                                   # would annotate this one as filed on a run that filed nothing
+                                   # would mark this one filed
                 # Iterate keys[] so no `$((…))` counter is needed; strip a Windows jq's CR.
                 while IFS= read -r _fi; do
                     _fi="${_fi%$'\r'}"
-                    # $KEY is the composed (or aliased) opaque filing key; it passes as BOTH
-                    # --tag and --slug (they share the [A-Za-z0-9_-]+ grammar the key already
-                    # satisfies), with the attribution --category alongside.
+                    # $KEY is both --tag and --slug; F_CAT and F_EI are the finding's own.
                     KEY=$(printf '%s' "$TO_FILE" | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r ".[$_fi].key")
+                    F_CAT=$(printf '%s' "$TO_FILE" | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r ".[$_fi].category")
+                    F_EI=$(printf '%s' "$TO_FILE" | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r ".[$_fi].existing_issue // empty")
                     printf '%s' "$TO_FILE" | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r ".[$_fi].body"  > ".prflow/tmp/issue-body-${KEY}.md"
                     F_TITLE=$(printf '%s' "$TO_FILE" | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r ".[$_fi].title")
                     .prflow/vendor/prflow/scripts/retro-outcome-record.py require-op --op-id "filing:${KEY}" || true
-                    if ISSUE_URL=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/meta-issue.sh --tag "$KEY" --slug "$KEY" --category "$CATEGORY" --title "$F_TITLE" --body-file ".prflow/tmp/issue-body-${KEY}.md" --overrides .prflow/learnings/overrides.json); then
-                        _iv=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -nc --arg key "$KEY" --arg cat "$CATEGORY" --arg url "$ISSUE_URL" '{key:$key,category:$cat,url:$url}')
+                    if ISSUE_URL=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/meta-issue.sh --tag "$KEY" --slug "$KEY" --category "$F_CAT" --issue "$F_EI" --title "$F_TITLE" --body-file ".prflow/tmp/issue-body-${KEY}.md" --overrides .prflow/learnings/overrides.json); then
+                        _iv=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -nc --arg key "$KEY" --arg cat "$F_CAT" --arg url "$ISSUE_URL" '{key:$key,category:$cat,url:$url}')
                         intervention_issues+=("$_iv")
                         filed_this_run=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -n --arg n "$filed_this_run" '($n|tonumber) + 1')
                         _pattern_filed=1
                         .prflow/vendor/prflow/scripts/retro-outcome-record.py set-op --op-id "filing:${KEY}" --status success --diagnostic "$ISSUE_URL" || true
                     else
-                        blockers+=("Finding ${KEY} (category ${CATEGORY}): meta-issue.sh failed to file the issue — not filed")
+                        blockers+=("Finding ${KEY} (category ${F_CAT}): meta-issue.sh failed to file the issue — not filed")
                         .prflow/vendor/prflow/scripts/retro-outcome-record.py set-op --op-id "filing:${KEY}" --status failure --diagnostic "meta-issue.sh failed (non-zero exit)" || true
                     fi
                 done < <(printf '%s' "$TO_FILE" | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r 'keys[]')
@@ -947,7 +949,7 @@ elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in 
 elif "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -e '.title and .body' < ".prflow/tmp/result-${SLUG}.json" >/dev/null 2>&1; then
     # ── Legacy title/body coexistence path: bare category key, cap-checked ────
     EXT_UNREADABLE=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -r '.extension_unreadable // empty' < ".prflow/tmp/result-${SLUG}.json")
-    [ -n "$EXT_UNREADABLE" ] && echo "::warning::retrospective Stage B (pattern ${SLUG}): consumer prompt extension for retrospective-audit not fully read: ${EXT_UNREADABLE}" >&2
+    [ -n "$EXT_UNREADABLE" ] && skip_records+=("Pattern ${SLUG}: Stage B could not read an input: ${EXT_UNREADABLE}")
     if ! "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -e -f "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/projection-gate.jq < ".prflow/tmp/result-${SLUG}.json" >/dev/null 2>&1; then
       blockers+=("Pattern ${SLUG}: legacy Stage B result omitted because its projection disposition was missing, inconsistent, or unmatched — not filed")
     else
@@ -1047,16 +1049,10 @@ printf '%s' "$WITHHELD_JSON" > .prflow/tmp/retro-helper/annotate-withheld.json
 PATTERNS_JSON=$(cat .prflow/tmp/retro-helper/annotate-out.json 2>/dev/null || true)
 RECURRING_TARGETS_JSON=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../lib/recurring-targets.sh .prflow/learnings/retrospectives.jsonl)
 
-# The liveness line actionable-patterns.sh wrote to stderr in Step 6, and the
-# won't-fix patterns this run re-raised — the two remaining report sections. Both are
-# empty on a run that produced neither, and render-report.sh omits their sections. Both come
-# through retro-helper.sh subcommands (liveness-warning reads .prflow/tmp/patterns.stderr;
-# declined-refiled reads .prflow/tmp/overrides-prefiling.json plus the filed-slugs JSON).
+# The liveness line actionable-patterns.sh wrote to stderr in Step 6 (empty, for
+# example, when it wrote none; render-report.sh then omits the section).
 .prflow/vendor/prflow/scripts/retro-helper.sh liveness-warning || "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/retro-helper.sh liveness-warning || true
 LIVENESS_WARNING=$(cat .prflow/tmp/retro-helper/liveness-out.txt 2>/dev/null || true)
-printf '%s' "$FILED_SLUGS_JSON" > .prflow/tmp/retro-helper/declined-refiled-filed.json
-.prflow/vendor/prflow/scripts/retro-helper.sh declined-refiled || "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/retro-helper.sh declined-refiled || true
-DECLINED_REFILED_JSON=$(cat .prflow/tmp/retro-helper/declined-refiled-out.json 2>/dev/null || true)
 
 # Truncation entries: the {tag, delivered, total, selected} objects Step 8a appended
 # for every pattern the audit_bundle_cap (or a fetch failure) truncated. Assembled into
@@ -1094,12 +1090,10 @@ trap 'rm -rf "$_SUMMARY_TMP"' EXIT
 : "${ANALYZED_JSON:?PRFlow retrospective Step 9: ANALYZED_JSON is empty — upstream Stage-A analysis failed}"
 : "${PATTERNS_JSON:?PRFlow retrospective Step 9: PATTERNS_JSON is empty — devflow_annotate_patterns printed nothing over .prflow/tmp/patterns-full.json (missing, empty, or unreadable)}"
 : "${RECURRING_TARGETS_JSON:?PRFlow retrospective Step 9: RECURRING_TARGETS_JSON is empty — recurring-targets.sh failed}"
-# Same fail-loud property for the two operands: both helpers print at
-# minimum `[]` on success, so an empty string is producer failure, not "nothing
-# to report". (LIVENESS_WARNING is deliberately NOT guarded — an empty string is
+# Same fail-loud property for these two: both print at minimum `[]` on success.
+# (LIVENESS_WARNING is deliberately NOT guarded — an empty string is
 # its normal no-warning value, and it is passed as --arg, never slurped.)
 : "${WITHHELD_JSON:?PRFlow retrospective Step 9: WITHHELD_JSON is empty — the Step 8c withheld producer failed}"
-: "${DECLINED_REFILED_JSON:?PRFlow retrospective Step 9: DECLINED_REFILED_JSON is empty — devflow_declined_refiled failed}"
 : "${TRUNCATIONS_JSON:?PRFlow retrospective Step 9: TRUNCATIONS_JSON is empty — the Step 8a truncation producer failed}"
 printf '%s\n' "${skip_records[@]:-}"        | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -sRc 'split("\n") | map(select(. != ""))' > "$_SUMMARY_TMP/skips.json"
 printf '%s' "$ANALYZED_JSON"                > "$_SUMMARY_TMP/analyzed.json"
@@ -1111,11 +1105,8 @@ printf '%s\n' "${cooldown_skipped[@]:-}"    | "${CLAUDE_SKILL_DIR:-<absolute ski
 # empties blockers.json and aborts the run).
 if [ -s .prflow/tmp/retro-helper/save-blocker.txt ]; then blockers+=("$(cat .prflow/tmp/retro-helper/save-blocker.txt)"); fi
 printf '%s\n' "${blockers[@]:-}"            | "${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner reports in context>}"/../../scripts/run-jq.sh -sRc 'split("\n") | map(select(. != ""))' > "$_SUMMARY_TMP/blockers.json"
-# withheld_patterns: each {tag, cap} the Step-8 caps held back, and
-# declined_refiled: the slugs whose meta-issue was previously closed NOT_PLANNED.
-# Both are `[]` on a run that produced neither, which render-report omits.
+# withheld_patterns: each {tag, cap} the Step-8 caps held back (`[]` when none).
 printf '%s' "$WITHHELD_JSON"                > "$_SUMMARY_TMP/withheld_patterns.json"
-printf '%s' "$DECLINED_REFILED_JSON"        > "$_SUMMARY_TMP/declined_refiled.json"
 printf '%s' "$TRUNCATIONS_JSON"             > "$_SUMMARY_TMP/truncations.json"
 # Same fail-loud property for the four inline producers above: each writes at least `[]`
 # on success, so an empty file means its jq failed. Guard by file: these never pass
@@ -1141,7 +1132,6 @@ SUMMARY_JSON=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner r
   --slurpfile cooldown_skipped    "$_SUMMARY_TMP/cooldown_skipped.json" \
   --slurpfile blockers            "$_SUMMARY_TMP/blockers.json" \
   --slurpfile withheld_patterns   "$_SUMMARY_TMP/withheld_patterns.json" \
-  --slurpfile declined_refiled    "$_SUMMARY_TMP/declined_refiled.json" \
   --slurpfile truncations         "$_SUMMARY_TMP/truncations.json" \
   --rawfile   patterns_stderr     .prflow/tmp/patterns.stderr \
   --arg       liveness_warning    "$LIVENESS_WARNING" \
@@ -1152,7 +1142,7 @@ SUMMARY_JSON=$("${CLAUDE_SKILL_DIR:-<absolute skill base directory this runner r
     analyzed:$analyzed[0],patterns:$patterns[0],recurring_targets:$recurring_targets[0],
     intervention_issues:$intervention_issues[0],
     cooldown_skipped:$cooldown_skipped[0],blockers:$blockers[0],
-    withheld_patterns:$withheld_patterns[0],declined_refiled:$declined_refiled[0],
+    withheld_patterns:$withheld_patterns[0],
     truncations:$truncations[0],
     scan_window:($patterns_stderr | split("\n") | map(rtrimstr("\r") | select(startswith("Pattern ")))),
     liveness_warning:$liveness_warning,

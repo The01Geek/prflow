@@ -14,7 +14,7 @@ Two other files sit beside it and are not settings:
 - `.prflow/config.example.json` is the scaffolded reference copy. It shows the shape of every section.
 - `.prflow/skill-extensions/` holds [prompt extensions](/docs/configuration/skill-extensions), which are instructions rather than values.
 
-Run [`/prflow:init`](/docs/getting-started/initialization) to create the file. It writes the file when it is absent and adds newly scaffolded keys to an existing file without replacing values or arrays you already set.
+Run [`/prflow:init`](/docs/getting-started/initialization) to create the file. It writes the file when it is absent and adds newly scaffolded keys to an existing file.
 
 ## When You Need a Config File
 
@@ -37,7 +37,7 @@ This is a complete, valid config file. It enables the cloud workflow, names the 
 {
   "$schema": "./config.schema.json",
   "base_branch": "main",
-  "claude_model": "claude-opus-5-5",
+  "claude_model": "claude-opus-5-6",
   "prflow_implement": {
     "allowed_tools": [
       "Bash(npm test:*)"

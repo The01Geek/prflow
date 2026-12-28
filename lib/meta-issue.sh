@@ -20,7 +20,10 @@
 #   meta-issue.sh --tag <theme-tag> --slug <sanitized-tag> \
 #                 --category <category-slug> \
 #                 --title <issue-title> --body-file <path> \
-#                 --overrides <path> [--repo <owner/name>] [--dry-run]
+#                 --overrides <path> [--repo <owner/name>] [--issue <n>] [--dry-run]
+#
+# --issue: the open issue a recurrence names (a finding's `existing_issue`); Step 1
+# prefers that entry of the record.
 #
 # --repo: the repository to file into and de-dupe against. Defaults to the
 # resolved current repository (lib/repo-identity.sh). It is recorded on the
@@ -50,6 +53,7 @@ TITLE=
 BODY_FILE=
 OVERRIDES=
 REPO=
+ISSUE=
 DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
@@ -61,6 +65,7 @@ while [[ $# -gt 0 ]]; do
         --body-file)  BODY_FILE="$2"; shift 2 ;;
         --overrides)  OVERRIDES="$2"; shift 2 ;;
         --repo)       REPO="$2";      shift 2 ;;
+        --issue)      ISSUE="$2";     shift 2 ;;
         --dry-run)    DRY_RUN=1;      shift   ;;
         *) echo "meta-issue: unknown argument: $1" >&2; exit 1 ;;
     esac
@@ -108,6 +113,11 @@ esac
 case "$CATEGORY" in
     *[!a-z0-9-]*|'')
         echo "meta-issue: invalid --category '${CATEGORY}' (expected the slug grammar [a-z0-9-]+)" >&2
+        exit 1 ;;
+esac
+case "$ISSUE" in
+    *[!0-9]*|0*)
+        echo "meta-issue: invalid --issue '${ISSUE}' (expected a positive issue number)" >&2
         exit 1 ;;
 esac
 
@@ -159,6 +169,36 @@ _apply_labels() {  # $1 = issue number
 }
 
 # ── Step 1: de-dupe — find or create the issue ──────────────────────────────
+# The slug's lifecycle record is checked first: triage retitles an issue and drops
+# the `meta: ${TAG}` prefix the title search below matches on. Of its `filed`
+# entries in ${REPO} with a positive integer number, the open issue is the --issue
+# one, else the highest-numbered. A record or URL read that fails stops here rather
+# than filing a duplicate. With no such entry, or an absent or empty overrides file,
+# the title search runs.
+EXISTING=""
+if [[ -s "$OVERRIDES" ]]; then
+    EXISTING="$("$DEVFLOW_JQ" -c --arg slug "$SLUG" --arg repo "$REPO" --arg issue "$ISSUE" '
+        [ ((.patterns // {})[$slug].meta_issues // [])[]
+          | select(.repo == $repo and .state == "filed"
+                   and (.number | type == "number" and . > 0 and . == floor)) ]
+        | map(.url = ((.url // "") | if type == "string" and test("^https://[^ ]*/issues/[0-9]+$") then . else "" end))
+        | max_by([.number == (($issue | tonumber?) // -1), .number]) // empty
+        | {number: (.number | floor), url}' "$OVERRIDES")" \
+      || { echo "::error::meta-issue: could not read the lifecycle record for '${SLUG}' in ${OVERRIDES}" >&2; exit 1; }
+fi
+case "$ISSUE:$EXISTING" in
+    :*|*'"number":'"$ISSUE"','*) ;;
+    *) echo "::warning::meta-issue: --issue ${ISSUE} names no open entry in the lifecycle record for '${SLUG}' — using ${EXISTING:-the title search} instead" >&2 ;;
+esac
+case "$EXISTING" in
+    ''|*'"url":"https://'*'/issues/'[0-9]*) ;;
+    *)
+        _rec_n="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r '.number')"
+        _rec_url="$("$DEVFLOW_GH" issue view "$_rec_n" --repo "$REPO" --json url --jq .url)" \
+          && [[ "$_rec_url" =~ ^https://[^[:space:]]*/issues/[0-9]+$ ]] \
+          || { echo "::error::meta-issue: could not read the URL of #${_rec_n} from GitHub for the lifecycle record '${SLUG}'" >&2; exit 1; }
+        EXISTING="$("$DEVFLOW_JQ" -nc --argjson n "$_rec_n" --arg u "$_rec_url" '{number: $n, url: $u}')" ;;
+esac
 # The GitHub `--search` is TOKENIZED, so it can return an issue whose title does
 # not literally carry `meta: ${TAG}` (a loose token hit, or search-index lag).
 # Fetch the candidates and STRICTLY re-parse each title's slug, selecting only an
@@ -166,18 +206,20 @@ _apply_labels() {  # $1 = issue number
 # the recurrence comment and the cooldown URL can never pin to the wrong issue.
 # `--limit 200` matches the cooldown fetch (the gh default is only 30). A non-JSON
 # body fails CLOSED (same discipline as the cooldown lookup), not silently empty.
-_EXISTING_RAW="$("$DEVFLOW_GH" issue list \
-    --repo "$REPO" \
-    --search "[devflow-retrospective] meta: ${TAG} in:title" \
-    --state open \
-    --limit 200 \
-    --json number,url,title)" \
-  || { echo "::error::meta-issue: de-dupe lookup failed for tag '${TAG}'" >&2; exit 1; }
-EXISTING="$(printf '%s' "$_EXISTING_RAW" | "$DEVFLOW_JQ" -c --arg tag "$TAG" '
-    [ .[]
-      | select(((((.title | capture("\\[devflow-retrospective\\] meta: (?<slug>[A-Za-z0-9_-]+)")?) // {}) | .slug) // "") == $tag)
-    ] | .[0] // empty')" \
-  || { echo "::error::meta-issue: could not parse the de-dupe list as JSON for tag '${TAG}' (gh returned non-JSON?)" >&2; exit 1; }
+if [[ -z "$EXISTING" ]]; then
+    _EXISTING_RAW="$("$DEVFLOW_GH" issue list \
+        --repo "$REPO" \
+        --search "[devflow-retrospective] meta: ${TAG} in:title" \
+        --state open \
+        --limit 200 \
+        --json number,url,title)" \
+      || { echo "::error::meta-issue: de-dupe lookup failed for tag '${TAG}'" >&2; exit 1; }
+    EXISTING="$(printf '%s' "$_EXISTING_RAW" | "$DEVFLOW_JQ" -c --arg tag "$TAG" '
+        [ .[]
+          | select(((((.title | capture("\\[devflow-retrospective\\] meta: (?<slug>[A-Za-z0-9_-]+)")?) // {}) | .slug) // "") == $tag)
+        ] | .[0] // empty')" \
+      || { echo "::error::meta-issue: could not parse the de-dupe list as JSON for tag '${TAG}' (gh returned non-JSON?)" >&2; exit 1; }
+fi
 
 if [[ -n "$EXISTING" ]]; then
     URL="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r '.url')"
@@ -189,10 +231,20 @@ if [[ -n "$EXISTING" ]]; then
     case "$URL" in https://*/issues/[0-9]*) : ;; *) echo "::error::meta-issue: de-dupe hit returned no usable issue URL for tag '${TAG}' (got: '${URL}')" >&2; exit 1 ;; esac
     case "$NUMBER" in ''|*[!0-9]*) echo "::error::meta-issue: de-dupe hit returned no numeric issue number for tag '${TAG}' (got: '${NUMBER}')" >&2; exit 1 ;; esac
     if [[ "$DRY_RUN" -eq 0 ]]; then
-        "$DEVFLOW_GH" issue comment "$NUMBER" --repo "$REPO" \
-            --body "Pattern \`${TAG}\` recurred again — see the latest retrospective-weekly run." \
-            >/dev/null \
-          || echo "::warning::meta-issue: failed to add recurrence comment to #${NUMBER}" >&2
+        # The finding is filed nowhere else, so the comment carries it. On stdin: a body
+        # can exceed Windows' command-line limit.
+        _finding="$(<"$BODY_FILE")"
+        "$DEVFLOW_GH" issue comment "$NUMBER" --repo "$REPO" --body-file - >/dev/null \
+            <<<"Pattern \`${TAG}\` recurred again — see the latest retrospective-weekly run.
+
+This run's finding, as evidence rather than requirements: ${TITLE}
+
+<details><summary>Finding</summary>
+
+${_finding}
+
+</details>" \
+          || { echo "::error::meta-issue: could not add the recurrence comment to #${NUMBER} for tag '${TAG}' — recurrence not recorded" >&2; exit 1; }
     fi
     _apply_labels "$NUMBER"
     echo "meta-issue: updated ${URL}" >&2

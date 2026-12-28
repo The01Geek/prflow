@@ -22,19 +22,19 @@ The installer is review-first on an update: it previews by default, and it never
     Download the newer installer and pass the same new tag as the payload.
 
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/The01Geek/prflow/v2.74.0/install.sh -o devflow-install.sh
+    curl -fsSL https://raw.githubusercontent.com/The01Geek/prflow/v2.75.0/install.sh -o devflow-install.sh
     # read devflow-install.sh, then:
-    DEVFLOW_REF=v2.74.0 bash devflow-install.sh
+    DEVFLOW_REF=v2.75.0 bash devflow-install.sh
     ```
 
     On an existing installation this runs in dry-run mode. It does not intentionally change your repository, though it can create temporary files, and it does execute the script you downloaded. Read that file before you run it.
   </Step>
   <Step title="Apply It">
     ```bash
-    DEVFLOW_REF=v2.74.0 bash devflow-install.sh --apply
+    DEVFLOW_REF=v2.75.0 bash devflow-install.sh --apply
     ```
 
-    This refreshes the managed workflows, the composite actions and the configuration schema. It backfills newly added configuration keys and preserves the values and arrays you already set.
+    This refreshes the managed workflows, the composite actions and the configuration schema. It backfills newly added configuration keys and moves a model still set to an earlier shipped Opus default to the current one.
   </Step>
   <Step title="Review Before Committing">
     ```bash
@@ -126,6 +126,6 @@ If `prflow_version` holds a broken value, or one you set by hand and no longer w
 
 ## After the Update
 
-Run `/prflow:init` locally in the repository. It backfills newly added settings into `.prflow/config.json` without replacing the values you set, and refreshes prompt-extension `.md.example` files whose content is out of date (never creating one beside a live `<skill>.md`). Then try one low-stakes command, such as `/prflow:review` on a throwaway pull request, before you rely on the automation again.
+Run `/prflow:init` locally in the repository. It backfills newly added settings into `.prflow/config.json` and refreshes prompt-extension `.md.example` files whose content is out of date (never creating one beside a live `<skill>.md`). Then try one low-stakes command, such as `/prflow:review` on a throwaway pull request, before you rely on the automation again.
 
 If something stops working after an update, see [Cloud-Run Problems](/docs/troubleshooting/cloud-runs) and [Cloud Recovery](/docs/runs/cloud/recovery).

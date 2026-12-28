@@ -10,7 +10,7 @@ Provisioning runs in this order: Python, Node.js, PHP, service containers and th
 | **Setting** | **Type and accepted values** | **Fallback or scaffold** | **Tier and security note** | **Example** |
 | --- | --- | --- | --- | --- |
 | `setup.python_version` | String version | Scaffold: `3.11`; empty skips setup-python | Shipped cloud paths. Keep Python 3.11 or newer for PRFlow helpers. | `"python_version": "3.11"` |
-| `setup.node_version` | String version | Scaffold: empty; empty skips setup-node | Shipped cloud paths. Lockfile caching is enabled when a supported lockfile exists. | `"node_version": "20"` |
+| `setup.node_version` | String version | The template starts empty. Node detection fills a missing or empty version with `"24"` and keeps saved versions. | setup-node requires a nonempty version string. A supported lockfile enables caching during Node setup. | `"node_version": "24"` |
 | `setup.node_working_directory` | Repo-relative string | Empty means repository root | Shipped cloud paths. It controls Node detection and caching, not the working directory of every install line. | `"node_working_directory": "frontend"` |
 | `setup.php_version` | String version | Empty skips PHP setup | Shipped cloud paths. Enables PHP and Composer setup. | `"php_version": "8.3"` |
 | `setup.php_extensions` | Comma-separated string | Empty installs no extra extensions | Shipped cloud paths. Used only with `php_version`. | `"php_extensions": "mbstring,intl,pdo_mysql"` |
@@ -42,7 +42,7 @@ Each `setup.services` object requires string `name` and `image`. Optional `ports
 {
   "setup": {
     "python_version": "3.11",
-    "node_version": "20",
+    "node_version": "24",
     "node_working_directory": "frontend",
     "php_version": "",
     "php_extensions": "",
@@ -65,6 +65,6 @@ Each `setup.services` object requires string `name` and `image`. Optional `ports
 }
 ```
 
-Expected result: the runner installs Python 3.11 and Node.js 20, starts Redis on `127.0.0.1:6379`, installs PyYAML and the frontend dependencies, and only then starts the agent.
+The runner installs Python 3.11 and Node.js 24, starts Redis on `127.0.0.1:6379`, installs PyYAML and the frontend dependencies, then starts the agent.
 
 Installing a tool does not permit the agent to invoke it. Continue with [Tool Permissions](/docs/configuration/tool-permissions).

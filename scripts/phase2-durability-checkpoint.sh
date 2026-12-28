@@ -24,18 +24,10 @@
 #     deliberate exclusions): an unscoped stage would defeat §2.2's sweep guidance
 #     and the fix loop's explicit-path scoping, and would carry unrelated
 #     untracked files into pushed history.
-#   - Staging is TOLERANT of already-staged deletions (issue #250). A named path
-#     git already holds a staged DELETION under — a `git mv` source or a `git rm`
-#     target that no longer exists in the worktree — is accepted rather than failing
-#     the batch `git add`. The acceptance is deletion-specific: a path whose add fails
-#     but whose only staged change is a non-deletion still fails closed (exit 4), so
-#     stale staged content can never ride into the commit while the checkpoint reports
-#     success.
-#   - Rename SOURCES are paired into the commit (issue #250). git records a rename as
-#     a staged deletion of the source plus a staged addition of the destination; when
-#     the caller names only the destination, the helper pairs the source so the rename
-#     lands as ONE commit rather than leaving the source deletion behind. A
-#     guard-excluded workflow source is not paired.
+#   - A failed add is tolerated only for a staged deletion (#250). A rename's
+#     source is paired with a named destination unless the workflow guard excludes
+#     it. A replacement at either a named deletion or a paired source stops the
+#     checkpoint before commit.
 #   - Deletions LEFT BEHIND are reported (issue #250). After the commit — and on both
 #     exit-0 no-commit arms — each tracked deletion the checkpoint did not commit,
 #     staged in the index or unstaged in the working tree, is named once on stderr as
@@ -105,7 +97,9 @@
 #   3  the work up to this boundary is not on the remote — a push that did not land,
 #      or a no-op boundary whose branch tip is not at @{u} (either case including
 #      no upstream configured)
-#   4  a git operation failed (add/commit/not a repo), or the in-place guard could not
+#   4  a named staged submodule update conflicts with its checkout, a named deletion
+#      or paired source has a replacement, a git operation failed (including
+#      the staged-name and rename reads, which require HEAD), or the in-place guard could not
 #      resolve the repository root, search or resolve a `.prflow`/`.prflow/tmp` parent,
 #      or read the copy directory, or found a copy path that is not a directory
 
@@ -199,16 +193,22 @@ _report_residue() {
   local p
   while IFS= read -r p; do
     [ -n "$p" ] && _bc "deletion left uncommitted: $p"
-  done < <(git diff --cached --no-renames --name-only --diff-filter=D)
+  done < <(git diff-index --cached --no-renames --name-only --diff-filter=D HEAD --)
   while IFS= read -r p; do
     [ -n "$p" ] && _bc "deletion left uncommitted: $p"
-  done < <(git diff --no-renames --name-only --diff-filter=D)
+  done < <(git diff-files --no-renames --name-only --diff-filter=D)
 }
 
-# Print git's NUL-separated path list or, when git fails, one `/git <command>: <git's error>`
-# record: no path git lists starts with `/`, so a failed list is not read as an empty one.
+# Print git's NUL-separated path list (any warning to stderr) or, when git fails, a NUL and then one
+# `/git <command>[: <first line of its error>]` record: no path git lists starts with `/`, so a
+# failed list is not read as an empty one, and the NUL ends any partial name git wrote. Readers
+# skip the empty record that NUL leaves after complete output. Never re-run git for the error: a
+# second run can succeed or fail differently.
 _git_list() {  # <command> <option>...
-  git "$@" 2>/dev/null || printf '/git %s: %s\0' "$1" "$(git "$@" 2>&1 >/dev/null)"
+  local err
+  { err="$(git "$@" 2>&1 >&3 3>&-)"; } 3>&1 && { [ -z "$err" ] || printf '%s\n' "$err" >&2; return 0; }
+  err="${err%%$'\n'*}"
+  printf '\0/git %s%s\0' "$1" "${err:+: $err}"
 }
 
 # Make the index match HEAD for the new commit's own paths (issue #4328; contract in the header).
@@ -218,11 +218,11 @@ _correct_index() {
   local p s err="" names="" label="paths left staged"
   local staged=() committed=() stale=()
   while IFS= read -r -d '' p; do
-    case "$p" in /*) err="${p#/}" ;; *) staged+=("$p") ;; esac
+    case "$p" in '') ;; /*) err="${p#/}" ;; *) staged+=("$p") ;; esac
   done < <(_git_list diff-index --cached -z --name-only --no-renames HEAD)
   [ -n "$err" ] || [ "${#staged[@]}" -gt 0 ] || return 0
   while IFS= read -r -d '' p; do
-    case "$p" in /*) err="${p#/}" ;; *) committed+=("$p") ;; esac
+    case "$p" in '') ;; /*) err="${p#/}" ;; *) committed+=("$p") ;; esac
   done < <(_git_list diff-tree -r -z --name-only --no-renames --no-commit-id --root HEAD)
   if [ -n "$err" ]; then
     label="paths that may be left staged"
@@ -353,15 +353,33 @@ if [ "${#KEEP[@]}" -eq 0 ]; then
   exit 0
 fi
 
+# Check all paths once if any directory or pattern can select a submodule.
+# Do this before add can overwrite a staged pointer.
+# Porcelain v2 marks a changed checkout with SC. Ignore file-only dirt.
+for p in "${KEEP[@]}"; do
+  [[ -d "$p" || "$p" == *[\\\*\?\[]* ]] || continue
+  while IFS= read -r -d '' row; do
+    case "$row" in
+      /*) _bc "submodule check failed (${row#/}); no commit made"; exit 4 ;;
+      '1 '[!.]?' SC'*)
+        _bc "staged submodule differs from checkout; align the two before committing: ${row#* * * * * * * * }"
+        exit 4 ;;
+    esac
+  done < <(_git_list status --porcelain=v2 -z -uno --no-renames --ignore-submodules=dirty -- "${KEEP[@]}")
+  break
+done
+
 # Explicitly-scoped staging (never `git add -A`/`.`). When the batch fails, retry per path add-first,
 # then accept an already-staged DELETION only (deletion-specific via --diff-filter=D, so stale
 # non-deletion staged content can't ride in while the checkpoint reports success); else exit 4 (#250).
 if ! git add -- "${KEEP[@]}" 2>/dev/null; then
   for p in "${KEEP[@]}"; do
     add_err="$(git add -- "$p" 2>&1)" && continue
-    if [ -n "$(git diff --cached --no-renames --name-only --diff-filter=D -- "$p")" ]; then
-      continue
+    if ! deleted="$(git diff-index --cached --no-renames --name-only --diff-filter=D HEAD -- "$p")"; then
+      _bc "staged-deletion read failed for path: $p; no commit made"
+      exit 4
     fi
+    [ -n "$deleted" ] && continue
     _bc "git add failed for path: $p: $add_err"
     _bc "git add failed for the named paths; no commit made"
     exit 4
@@ -371,26 +389,19 @@ fi
 # Pair rename sources (issue #250): git stages a rename as source-deletion + dest-addition, so a
 # commit naming only the destination drops the source deletion. Pair each source as a root-relative
 # literal: a bare source fails from a subdirectory, and its `[`, `*` or `?` would match other staged
-# files. Both reads need `-z`, or git quotes the names (#4328).
+# files. Use plumbing for root-relative names and `-z` to prevent quoting (#4328).
+# Override per-submodule ignore settings for the staged-name read.
 # NAMED_DESTS uses a bash-3.2 read loop, not `mapfile`.
 PAIRED=()
+DELETED=()
 NAMED_DESTS=()
 while IFS= read -r -d '' _nd; do
-  NAMED_DESTS+=("$_nd")
-done < <(git diff --cached --name-only -z -- "${KEEP[@]}")
-while IFS= read -r -d '' rstatus && IFS= read -r -d '' rsrc; do
-  case "$rstatus" in R*) IFS= read -r -d '' rdst ;; *) continue ;; esac
-  paired=no
-  for d in ${NAMED_DESTS[@]+"${NAMED_DESTS[@]}"}; do
-    if [ "$d" = "$rdst" ]; then paired=yes; break; fi
-  done
-  [ "$paired" = yes ] || continue
-  if _guard_excludes "$rsrc"; then
-    _guard_skip_msg "$rsrc"
-    continue
-  fi
-  PAIRED+=(":(top,literal)$rsrc")
-done < <(git diff --cached -M --name-status -z)
+  case "$_nd" in
+    '') ;;
+    /*) _bc "staged-name read failed (${_nd#/}); no commit made"; exit 4 ;;
+    *) NAMED_DESTS+=("$_nd") ;;
+  esac
+done < <(_git_list diff-index --cached --name-only -z --ignore-submodules=none HEAD -- "${KEEP[@]}")
 
 # No empty commit (AC3/AC8): NAMED_DESTS holds the staged names under KEEP, so its emptiness is
 # the no-op signal. A deletion left behind is still reported (issue #250).
@@ -399,6 +410,41 @@ if [ "${#NAMED_DESTS[@]}" -eq 0 ]; then
   _tip_is_on_remote "no staged changes at this boundary; no commit made (no empty commit)" || exit 3
   _bc "no staged changes at this boundary; no commit made (no empty commit), branch tip already on the remote"
   exit 0
+fi
+
+while IFS= read -r -d '' rstatus; do
+  [ -n "$rstatus" ] || continue
+  IFS= read -r -d '' rsrc; rdst=""
+  case "$rstatus" in R*) IFS= read -r -d '' rdst ;; esac
+  for _r in "$rstatus" "$rsrc" "$rdst"; do
+    case "$_r" in /*) _bc "rename read failed (${_r#/}); no commit made"; exit 4 ;; esac
+  done
+  case "$rstatus" in R*|D) ;; *) continue ;; esac
+  paired=no
+  for d in ${NAMED_DESTS[@]+"${NAMED_DESTS[@]}"}; do
+    # Use actual deletions whether add failed or skipped an ignored file.
+    if [ "$d" = "$rsrc" ]; then DELETED+=(":(top,literal)$rsrc"); fi
+    if [ "$d" = "$rdst" ]; then paired=yes; break; fi
+  done
+  [ "$paired" = yes ] || continue
+  if _guard_excludes "$rsrc"; then
+    _guard_skip_msg "$rsrc"
+    continue
+  fi
+  PAIRED+=(":(top,literal)$rsrc")
+done < <(_git_list diff-index --cached -M --name-status -z HEAD --)
+
+# A path-scoped commit re-reads even ignored replacements. Enable pathspec
+# magic for our root-relative literals only, leaving caller arguments alone.
+if [ "${#DELETED[@]}" -gt 0 ] || [ "${#PAIRED[@]}" -gt 0 ]; then
+  while IFS= read -r -d '' p; do
+    case "$p" in
+      '') continue ;;
+      /*) _bc "deletion check failed (${p#/}); no commit made" ;;
+      *) _bc "replacement at staged deletion $p. Move the local file aside before retrying. No commit made." ;;
+    esac
+    exit 4
+  done < <(GIT_LITERAL_PATHSPECS=0 _git_list ls-files --others -z -- ${DELETED[@]+"${DELETED[@]}"} ${PAIRED[@]+"${PAIRED[@]}"})
 fi
 
 # Commit only the named paths and any paired rename source (path-scoped), so unrelated pre-staged
