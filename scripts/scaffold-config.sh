@@ -5,9 +5,9 @@
 #
 # Drops the PRFlow config files into a repo's .prflow/ directory:
 #   - config.json     scaffolded from config.example.json when absent; when it
-#                     already exists it's kept (your IDs/secrets stay) and only
-#                     newly-introduced keys are backfilled from the example —
-#                     existing values always win, your arrays are left as-is.
+#                     already exists it's kept (your IDs/secrets stay),
+#                     newly-introduced keys are backfilled from the example, and
+#                     the migrations below update superseded settings.
 #   - config.schema.json  refreshed every run (editor autocomplete/validation).
 #
 # This is the ONE scaffolder. Both entry points call it so the behaviour can
@@ -15,7 +15,7 @@
 #   - install.sh           (cloud tier — runs from a fresh clone, $SRC)
 #   - the /prflow:init skill (local tier — runs from the plugin cache)
 # Because both call here, the two coexist safely: whichever runs first creates
-# config.json; the other preserves it (no-clobber) and only refreshes the schema.
+# config.json; the other keeps it, updates it in place and refreshes the schema.
 #
 # Templates are resolved RELATIVE TO THIS SCRIPT (../.prflow), so the script is
 # self-locating wherever it ships (marketplace cache, vendored plugin, or a
@@ -699,13 +699,40 @@ if "$DEVFLOW_JQ" --version >/dev/null 2>&1 && "$DEVFLOW_JQ" -e . "$CONFIG" >/dev
   fi
   rm -f "$CLEANUP_TMP" "$CLEANUP_ERR"
   trap - EXIT
+  # Move a model still set to an earlier shipped Opus default to the current one. The match
+  # is exact, so a provider id, a `[1m]` id, another family and a newer Opus are all kept.
+  # When the shipped Opus default changes, add the outgoing id to the list.
+  OPUS_TMP="$(mktemp)"; OPUS_ERR="$(mktemp)"
+  trap 'rm -f "$OPUS_TMP" "$OPUS_ERR"' EXIT
+  for opus_key in claude_model prflow_retrospective.audit_model; do
+    if ! opus_old="$("$DEVFLOW_JQ" -r ".$opus_key" "$CONFIG" 2>/dev/null)"; then
+      log "could not read $opus_key in $CONFIG (jq error — is its section a non-object?); leaving it unchanged."
+      continue
+    fi
+    opus_old="${opus_old//$'\r'/}"
+    case "$opus_old" in
+      claude-opus-4-7|claude-opus-4-8|claude-opus-5|claude-opus-5-5) ;;
+      *) continue ;;
+    esac
+    if ! "$DEVFLOW_JQ" --slurpfile ex "$EXAMPLE" ".$opus_key = \$ex[0].$opus_key" \
+          "$CONFIG" > "$OPUS_TMP" 2>"$OPUS_ERR"; then
+      op_err="$(cat "$OPUS_ERR")"
+      log "Opus default upgrade failed (jq error)${op_err:+: $op_err}; leaving $opus_key in $CONFIG unchanged."
+      continue
+    fi
+    rewrite_config_if_changed "$CONFIG" "$OPUS_TMP" \
+      "moved $opus_key in $CONFIG from $opus_old, an earlier shipped default, to the current one; to stay on an older Opus, see https://prflow.ai/docs/configuration/core-settings#staying-on-an-older-opus" \
+      "could not compare the Opus default upgrade against $CONFIG; leaving $opus_key unchanged."
+  done
+  rm -f "$OPUS_TMP" "$OPUS_ERR"
+  trap - EXIT
 else
   # The backfill block above already logs the specific reason for the SAME guard
   # (jq missing / invalid JSON); cross-reference it here so this line reads as one
   # resolved cause rather than a second, distinct problem — while still emitting
-  # its own breadcrumb so the model-alias rewrite and Haiku migration are never
+  # its own breadcrumb so the model rewrites and Haiku migration are never
   # silently dependent on the backfill block for their skip notice.
-  log "skipping Haiku effort-cleanup and the agent_overrides model-alias rewrite for the same reason as the backfill skip above (jq missing or $CONFIG not valid JSON)."
+  log "skipping Haiku effort-cleanup, the agent_overrides model-alias rewrite and the Opus default upgrade for the same reason as the backfill skip above (jq missing or $CONFIG not valid JSON)."
 fi
 
 # Language-aware tool/runtime auto-population. Scans the target repo and merges

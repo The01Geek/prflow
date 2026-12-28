@@ -834,11 +834,15 @@ def _acs_divergence_line(entry: tuple[str, str, str | None]) -> str:
 
 
 def _acs_follow_up(divergence: list[tuple[str, str, str | None]] | None) -> list[str]:
-    """The follow-up prompt, as the last line of the `divergence:` block and of the compliance
-    text, when the run deferred or rewrote a criterion; else no line."""
-    if any(kind in (_DIV_DEFERRED, _DIV_CHANGED) for kind, _, _ in divergence or ()):
-        return ['Confirm the narrowed work was filed as a follow-up issue before merging.']
-    return []
+    """The lines that end the `divergence:` block and the compliance text: the follow-up line for
+    a DEFERRED entry, then the rewrite-check line for a CHANGED entry."""
+    kinds = {kind for kind, _, _ in divergence or ()}
+    lines = []
+    if _DIV_DEFERRED in kinds:
+        lines.append('Confirm the narrowed work was filed as a follow-up issue before merging.')
+    if _DIV_CHANGED in kinds:
+        lines.append("Check each rewritten criterion against the issue's original before merging.")
+    return lines
 
 
 def _acs_compliance(issue: str, source: str, count: int,
@@ -862,7 +866,7 @@ def _acs_compliance(issue: str, source: str, count: int,
     elif not divergence:
         scope = 'unchanged'
     else:
-        scope = (f"narrowed: {deferred} deferred, {rewritten} rewritten, "
+        scope = (f"changed: {deferred} deferred, {rewritten} rewritten, "
                  f"{kinds.count(_DIV_DROP)} not in the workpad")
     surface = 'the workpad' if source == _ACS_SOURCE_WORKPAD else 'the issue body'
     # A workpad fallback that found no issue-body criteria either resolved nothing.
@@ -875,7 +879,7 @@ def _acs_compliance(issue: str, source: str, count: int,
     supplied = "so the issue body's `## Acceptance Criteria` section supplied them"
     sentence = {
         _ACS_SOURCE_WORKPAD: ("Criteria came from the `/prflow:implement` workpad comment — this "
-                              "run's authoritative set, possibly narrowed from the issue."),
+                              "run's authoritative set, possibly changed from the issue."),
         _ACS_SOURCE_ISSUE_BODY: f'This PR has no workpad criteria to use, {supplied}.',
         _ACS_SOURCE_WORKPAD_UNMIRRORED: (
             "A workpad exists but its criteria were never mirrored from the issue — a PRFlow "
@@ -917,8 +921,8 @@ def _acs_publish(issue: str, source: str, items: list[dict],
                  criteria_out: str | None, compliance_out: str | None) -> None:
     """Write the criteria file, print the stdout blocks Phase 0.4 parses, then write the
     compliance file: a fault while building its text is one `compliance-out:` stderr line.
-    The `divergence:` block carries `_acs_follow_up`'s line too, so the lines Phase 0.4 stores
-    hold the prompt when no compliance file is written."""
+    The `divergence:` block carries `_acs_follow_up`'s lines too, so the lines Phase 0.4 stores
+    hold the follow-up and rewrite-check lines when no compliance file is written."""
     if criteria_out:
         _acs_write_criteria(criteria_out, items)
     print(f'source: {source}')

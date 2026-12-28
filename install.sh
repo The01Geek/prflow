@@ -89,8 +89,7 @@
 #   - absent (you deleted it) -> recreated. Whether a path EXISTS is decided by a bash
 #     builtin test, upstream of python3, so a missing interpreter can never make a file
 #     you have look absent — the defect this ordering exists to prevent.
-# `.prflow/config.json` is never rewritten by this mechanism at all — the shared
-# scaffolder only backfills keys the example gained.
+# `.prflow/config.json` is outside this mechanism: the shared scaffolder updates it in place.
 #
 # A sidecar is UNTRACKED and lands inside your own `.github/` (or `.claude-plugin/`),
 # which `.prflow/.gitignore` cannot reach — its patterns are relative to `.prflow/`.
@@ -1271,13 +1270,13 @@ devflow_build_preview() {
 
 # Print how repository $1 carries the vendored plugin: explicit (DEVFLOW_VENDOR=1), current
 # (its Git index tracks the tree), thin, or unknown (the index gave no usable answer). Pass
-# the real repository in both modes. With pipefail, even a late Git failure discards the result.
+# the real repository in both modes. Index lookup relies on the top-level unset.
+# With pipefail, even a late Git failure discards the result.
 devflow_vendor_tracking() {
   local current=.prflow/vendor/prflow tracking
   if [ "${DEVFLOW_VENDOR:-}" = 1 ]; then
     tracking=explicit
   elif ! tracking="$(
-    unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_ICASE_PATHSPECS
     shopt -u nocasematch
     git -C "$1" --git-dir=.git --work-tree=. ls-files -z -- "$current" 2>/dev/null | {
       seen=thin
@@ -1449,9 +1448,8 @@ JSON
   fi
 
   # 5. config scaffold — delegated to the ONE shared scaffolder so the cloud tier
-  #    and the /prflow:init skill can never drift. It never overwrites a value the
-  #    user has set (it only backfills keys newly added to the example) and always
-  #    refreshes config.schema.json. Templates resolve relative to the script
+  #    and the /prflow:init skill can never drift. It always refreshes
+  #    config.schema.json. Templates resolve relative to the script
   #    ($SRC/.prflow), and we target the current repo root.
   #
   #    The second argument is the language-detection SCAN root (issue #971). An empty
@@ -1545,8 +1543,18 @@ if [ "$DEVFLOW_APPLY_REQUESTED" = 1 ] && [ -z "${DEVFLOW_ALLOW_SELF_INSTALL:-}" 
   fi
 fi
 
+# Clear these before the first Git call. They can redirect queries or change path matching.
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_ICASE_PATHSPECS
+
 command -v git >/dev/null 2>&1 || die "git is required."
-[ -d .git ] || die "run this from the root of a git repository."
+# Accept only "true" with an empty --show-cdup: a linked worktree root has a .git FILE, and
+# comparing --show-toplevel with $PWD refuses valid roots whose path Git spells differently
+# (MSYS). Fall back to a .git directory only when Git itself cannot answer.
+if _git_root="$(git rev-parse --is-inside-work-tree --show-cdup)"; then
+  [ "$_git_root" = true ]
+else
+  [ -d .git ] && log "warning: Git discovery failed. Continuing because .git is a directory."
+fi || die "run this from the root of a git repository."
 
 TMP="$(mktemp -d)"
 # A dry-run sandbox can mirror a read-only directory, which rm -rf alone cannot empty. Keep
@@ -1599,8 +1607,7 @@ DEVFLOW_VENDOR_SOURCE=1 . "$SRC/.github/actions/vendor-plugin/vendor-slice.sh"
 # inside another repository would pin that repository's commit. Not --show-prefix: it prints
 # folder names, and one that starts with a newline reads as empty. Keep --verify: with no
 # commit, a file named HEAD would otherwise be echoed as the pin.
-PIN="$(unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE
-  git -C "$SRC" rev-parse --is-inside-work-tree --show-cdup --verify HEAD 2>/dev/null)" || PIN=""
+PIN="$(git -C "$SRC" rev-parse --is-inside-work-tree --show-cdup --verify HEAD 2>/dev/null)" || PIN=""
 case "$PIN" in
   $'true\n\n'*) PIN="${PIN#$'true\n\n'}" ;;
   *)

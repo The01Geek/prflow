@@ -147,4 +147,18 @@ An agent-policy criterion
   recognizing a case by what a value lacks names every other output of that value's producer
   lacking it, and that output's route; an inert policy, an unestablished producer, or a
   population or outcome left unhandled goes to clarification or the template's **AC mutual consistency** reconciliation.
+
+Word an outcome an agent produces by following instruction text as what that text instructs, in
+Desired Behavior and in the criterion alike: the condition and the outcome, not exact sentences,
+each part credited to the file or command whose text instructs it. Beside the criterion, in the same
+checkbox item, say that it does not show that an agent obeys the text. This wording takes precedence
+over the template's rules on when a criterion may require a mechanism and on how a criterion words
+something that must be preserved.
+
+- Give a part of the outcome that a program produces its own criterion, worded as the program's
+  behavior.
+- When it is unclear whether an agent following text produces the outcome, keep the behavior wording.
+- When the request relies on the outcome to protect access, an approval or stored data, ask the user,
+  under *Ask budget* in `references/shared-rules.md`, whether the text or the behavior is promised,
+  and word the criterion from the answer.
 <!-- prflow:spec-ref step=quality-group-rule-text file=skills/spec/references/quality-group-rule-text.md end -->

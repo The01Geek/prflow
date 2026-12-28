@@ -1,6 +1,6 @@
 ---
 name: init
-description: Use when setting up PRFlow in a repo for the first time, or after a plugin update — scaffolds .prflow/config.json from the shipped template (when absent) or backfills newly-added keys into an existing one (preserving your values), and refreshes config.schema.json. Invoke explicitly with /prflow:init.
+description: Use when setting up PRFlow in a repo for the first time, or after a plugin update — scaffolds .prflow/config.json from the shipped template (when absent) or backfills newly-added keys into an existing one, and refreshes config.schema.json. Invoke explicitly with /prflow:init.
 ---
 
 # PRFlow Init
@@ -53,7 +53,7 @@ Route on the lines the fence printed, never on a captured variable, and treat si
 
 This is the single shared scaffolder, the same script `install.sh` uses. With no argument it targets the current repo root (git toplevel) and:
 
-- creates `.prflow/config.json` from the shipped `config.example.json` only if it does not already exist — it never clobbers a config you've already filled in. When the config already exists it's kept and re-running backfills any newly-added keys from the example (at any nesting depth) so you can opt into new features; values you've already set always win and arrays you've tuned (e.g. `allowed_tools`) are left as-is;
+- creates `.prflow/config.json` from the shipped `config.example.json` only if it does not already exist. When the config already exists it's kept, and re-running backfills any newly-added keys from the example (at any nesting depth) so you can opt into new features, and updates settings an earlier release left out of date;
 - always refreshes `.prflow/config.schema.json` so your editor validates against the current field set;
 - scaffolds `.prflow/skill-extensions/` with a commented, inert `<skill-name>.md.example` for every skill (each with a skill-specific hint), so you discover the consumer prompt-extension convention and which skills it covers — skipped entirely while a superseded `.prflow/prompt-extensions/` is still present, since the scaffolder renames that directory first. Each example is created if absent and refreshed to the current generated body when it's out of date (a per-file backfill that picks up new examples and drops stale sample guidance, so customize the un-suffixed `<skill-name>.md` rather than the inert `.example`, whose edits don't survive a re-scaffold); a live `<skill-name>.md` you authored is never modified and gets no example beside it; the `.example` suffix keeps every scaffolded file inert until you deliberately rename it;
 - auto-detects the repo's language(s) (Node, Go, Rust, Java, Ruby, PHP, .NET, Make, Docker) and merges the matching build/test/lint tools into `config.json` — into both allowlists (`prflow.allowed_tools` and `prflow_implement.allowed_tools`) plus the `setup` block (`node_version` + a lockfile-appropriate install line, and a `composer install` line for PHP). When the Node `package.json`/lockfile lives in a subdirectory (a monorepo `frontend/` package, or a PHP/Rails app with a co-located `/jsx` or `/resources/js` bundle), it is auto-detected into `setup.node_working_directory` and the generated Node install line is scoped into that directory (a subshell `cd`) so caching and the build target the right place; a root-level build leaves `node_working_directory` empty. The `setup` block feeds `/prflow:implement`'s cloud tier. The merge is an idempotent union: it never removes your custom entries and never duplicates, so re-running after adding a language picks up only the new tools.
@@ -128,7 +128,7 @@ This write is UNGATED and happens IMMEDIATELY the moment `/prflow:init` invokes 
 - The marketplace registration it writes is unpinned — no ref/tag/sha/version — and sets `autoUpdate: true`, so while auto-update is in effect a change on the marketplace repo's default branch changes what runs in the editor.
 - The script's own breadcrumb ends "Review the change before committing." — relay that.
 
-With no argument it targets the current repo root and deep-merges into `.claude/settings.json`, additively and without clobbering anything you already set (the user's value wins at every depth — same no-clobber discipline as the config scaffolder):
+With no argument it targets the current repo root and deep-merges into `.claude/settings.json`, additively and without clobbering anything you already set (the user's value wins at every depth):
 
 - `extraKnownMarketplaces["devflow-marketplace"]` (a `github` source for `The01Geek/prflow`, `autoUpdate: true`) — skipped in some cases, for example when the user settings already register that marketplace from a different source — and `enabledPlugins["prflow@devflow-marketplace"] = true`.
 
@@ -170,7 +170,7 @@ Attach a one-line justification to every entry you add, and **grant *enough* acc
 Read the scaffolder's output line and respond accordingly:
 
 - `scaffolded …` — a fresh `.prflow/config.json` was created with working defaults, usable as-is; tell the user they only edit it to customize (validated against `config.schema.json`).
-- `keeping existing …` — their existing `config.json` values were preserved; if followed by `backfilled newly-added keys …` tell the user to review the small diff before committing, otherwise nothing changed.
+- `keeping existing …` — their existing `config.json` was kept; relay each later line about it, and when one reports a change, tell the user to review the diff before committing.
 
 The scaffolder also emits lines about the superseded `create_issue` config key:
 

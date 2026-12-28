@@ -7,8 +7,8 @@
 # files that shape under the bare category key and derives its own cap verdict — so
 # this is not the sole cap decision in the run, only the sole one for a findings
 # array. Sourced into the retrospective orchestrator's shell; it
-# composes and legality-checks each finding's filing key, collapses subslug churn
-# onto an existing lifecycle record by a deterministic token-set alias, ranks tight
+# resolves a finding's `existing_issue` to a lifecycle record or composes its
+# filing key, legality-checks the key, ranks tight
 # clusters ahead of grab-bags (descending evidence-PR count), truncates to the top
 # three, and asks the SHIPPED `devflow_filing_cap_verdict` (lib/filing-decisions.sh)
 # for every cap decision rather than re-implementing one.
@@ -23,9 +23,12 @@
 #     terminates the orchestrator's shell mid-loop, after issues were already filed,
 #     leaving no report and no blocker line. It only ever `return`s.
 #   - On stdout it prints a JSON array of the findings to file, each shaped
-#     {key, subslug, title, body, evidence_prs, rationale, category}, in the order
-#     they should be filed (descending evidence-PR count). Report/breadcrumb lines
-#     (dropped-illegal, truncated, withheld-by-cap, aliased) go to stderr with a
+#     {key, subslug, title, body, evidence_prs, rationale, category, existing_issue?},
+#     in the order they should be filed (descending evidence-PR count); a finding
+#     whose existing_issue resolved to a record keeps that number and carries the
+#     record's stored category, any other takes --category.
+#     Report/breadcrumb lines (dropped-illegal, truncated, withheld-by-cap,
+#     ignored existing_issue) go to stderr with a
 #     `select-findings:` prefix the orchestrator relays. The `empty` (a Stage B
 #     result whose `findings` array has zero elements) and `malformed` (neither a
 #     `findings` array nor a legacy `{title, body}` pair) report kinds are NOT
@@ -89,37 +92,17 @@ if ! . "$_SF_HERE/filing-decisions.sh" 2>/dev/null; then
     return 0 2>/dev/null || true
 fi
 
-# The deterministic token-set signature used for the alias is lowercase, split on
-# non-alphanumeric runs, drop empties, sort, de-duplicate — the stopword set is
-# EMPTY, so no token is dropped before comparison. It is defined ONCE, as the
-# `tokset` jq function inside the alias-lookup program below, and computed in jq
-# (never tr/sed/cut — this value decides a filing selection, and CLAUDE.md bars
-# deriving a selection value through a non-preflight PATH tool).
-#
-# It is applied to the SUBSLUG alone, never to the composed key. Both sides of the
-# comparison share the category prefix, and `unique` collapses a subslug token the
-# category already contributes — so a full-key signature makes subslug `gap-slow`
-# collide with subslug `slow` under category `tooling-gap` (both reduce to the token
-# set {gap, slow, tooling}) and silently merges two distinct sub-patterns onto one
-# lifecycle record. The existing side's subslug is recovered by stripping the
-# canonical `<category>-` prefix from its stored key; a key that does NOT carry that
-# prefix (a bare-category legacy record) is not comparable by subslug and is never
-# aliased onto by the prefix check. A digest-suffixed key (compose-filing-key.sh's
-# truncation arm) DOES still carry the `<category>-` prefix for a short-enough
-# category — it is excluded instead by the SEPARATE token-set inequality: its
-# stripped remainder is a truncated-prefix-plus-digest, whose token set essentially
-# never equals a real subslug's, so it is never aliased onto in practice though not
-# by construction.
-#
-# `unique` also makes the signature a token SET, not a multiset: a subslug repeating
-# a token (`slow-slow`) shares a signature with one carrying it once (`slow`). That
-# is the intended collapse — subslug churn is exactly what the alias exists to
-# absorb — and it is stated here so the set-vs-multiset semantics are not inferred.
+# The run's repository, resolved only for a positive-integer existing_issue.
+_sf_run_repo() {
+    # shellcheck source=repo-identity.sh
+    . "$_SF_HERE/repo-identity.sh" 2>/dev/null || return 1
+    devflow_resolve_repo
+}
 
 # devflow_select_findings
 #   --category <cat>            attribution category (slug grammar) for these findings
 #   --findings-file <path>      JSON file: the Stage B result's `findings` array
-#   --overrides <path>          overrides.json (alias lookup + per-category cap comparand)
+#   --overrides <path>          overrides.json (existing_issue lookup + cap comparands)
 #   --status <status>           the pattern's lifecycle status (regressed bypass)
 #   --filed-this-run <n>        issues filed so far this run (across all patterns)
 #   --max-per-run <n>           .prflow_retrospective.max_issues_per_run
@@ -186,7 +169,7 @@ devflow_select_findings() {
 
     # ── Overrides gate: absent/unreadable/unmigrated → withhold, coin no key ─────
     # An unreadable record set is NOT "no existing record"; treating it as such would
-    # skip the alias lookup and open a duplicate issue per run. `// 1` mirrors the
+    # skip the existing_issue lookup and open a duplicate issue. `// 1` mirrors the
     # migrator's own read so an absent version reads as v1 (a refused version).
     if [ ! -f "$overrides" ] || [ ! -r "$overrides" ] || [ ! -s "$overrides" ]; then
         echo "::error::select-findings: overrides file '${overrides}' is absent, unreadable, or empty — withholding every finding for this pattern (an unreadable record set is not 'no existing record')" >&2
@@ -196,19 +179,6 @@ devflow_select_findings() {
     _ov_schema="$("$DEVFLOW_JQ" -r '.schema_version // 1' "$overrides" 2>/dev/null)" || _ov_schema=""
     if [ "$_ov_schema" != "4" ]; then
         echo "::error::select-findings: overrides file '${overrides}' reports schema_version '${_ov_schema:-unreadable}', not 4 (the version the lifecycle writer refuses to stamp) — withholding every finding for this pattern" >&2
-        return 1
-    fi
-
-    # ── Canonical category prefix for the subslug-recovery half of the alias ─────
-    # Derived through the SAME shared slugify module compose-filing-key.sh uses, so
-    # the prefix this strips is byte-identical to the one the composer wrote and the
-    # two cannot drift. It decides a filing SELECTION, so an unestablished value
-    # withholds rather than silently disabling every alias (which would open a
-    # duplicate issue per run — the exact failure the alias exists to prevent).
-    local _cat_canon
-    _cat_canon="$("$DEVFLOW_JQ" -r -n -L "$_SF_HERE" --arg c "$category" 'include "slugify"; $c | slug_kebab' 2>/dev/null)" || _cat_canon=""
-    if [ -z "$_cat_canon" ]; then
-        echo "::error::select-findings: could not canonicalize the category '${category}' through lib/slugify.jq — the alias lookup's category prefix is unestablished, so every finding is withheld for this pattern rather than filed past a record it should have aliased onto" >&2
         return 1
     fi
 
@@ -259,11 +229,11 @@ devflow_select_findings() {
         return 1 ;;
     esac
 
-    # ── Walk the ranked findings, composing/aliasing/legality-checking each key and
+    # ── Walk the ranked findings, resolving/composing/legality-checking each key and
     # asking the cap owner per finding. `_filed_here` is the running count of issues
     # THIS call has decided to file, so the per-run / per-category / open-total
     # comparands grow as findings are accepted (matching what Step 8c will do).
-    local _out="[]" _withheld="[]" _filed_here=0 i=0
+    local _out="[]" _withheld="[]" _filed_here=0 i=0 _sf_repo=""
     while [ "$i" -lt "$_n_kept" ]; do
         local _f _subslug _title _body _rationale _evidence
         _f="$("$DEVFLOW_JQ" -c ".[$i]" <<<"$_ranked")"
@@ -289,82 +259,75 @@ devflow_select_findings() {
             i=$(( i + 1 )); continue
         fi
 
-        # Compose the opaque filing key through the #891 composer. Precheck it is
-        # present and executable BEFORE invoking it — the same discipline Step 8a
-        # applies to run-jq.sh — so an absent helper, a lost +x bit, or a poisoned
-        # deployment aborts with its own cause instead of being folded into the
-        # "illegal subslug" breadcrumb below, which would misdiagnose an
-        # infrastructure failure as a rejected input and silently drop every finding.
-        if [ ! -x "$_SF_HERE/compose-filing-key.sh" ]; then
-            echo "::error::select-findings: '$_SF_HERE/compose-filing-key.sh' is missing or not executable — the filing-key composer is unavailable; withholding every finding for this pattern rather than attributing the drop to a rejected input" >&2
+        # existing_issue: file as a recurrence under the one lifecycle record holding
+        # that number as a `filed` entry in this run's repository, keeping the
+        # record's stored category (meta-issue.sh rewrites the record's category to
+        # the --category it receives). An unresolved value — for example a
+        # non-integer or a number no single such record holds — is ignored, named
+        # on stderr, and the finding takes its composed key; a failed read withholds.
+        local _key="" _fcat="$category" _ei _ei_why="" _rec _ei_n=""
+        _ei="$("$DEVFLOW_JQ" -c 'if has("existing_issue") then .existing_issue else empty end' <<<"$_f" 2>/dev/null)" || {
+            echo "::error::select-findings: could not read existing_issue of finding '${_subslug}' — withholding every finding for this pattern rather than filing a possible duplicate" >&2
             return 1
+        }
+        if [ -n "$_ei" ]; then
+            if ! "$DEVFLOW_JQ" -e 'type == "number" and . > 0 and . == floor' <<<"$_ei" >/dev/null 2>&1; then
+                _ei_why="not a positive JSON integer"
+            elif [ -z "$_sf_repo" ] && ! _sf_repo="$(_sf_run_repo)"; then
+                echo "::error::select-findings: the run's repository could not be resolved to look up existing_issue ${_ei} — withholding every finding for this pattern rather than filing a possible duplicate" >&2
+                return 1
+            elif ! _rec="$("$DEVFLOW_JQ" -c --argjson n "$_ei" --arg repo "$_sf_repo" '
+                    [ (.patterns // {}) | to_entries[]
+                      | select(any((.value.meta_issues // [])[]; .number == $n and .repo == $repo and .state == "filed"))
+                      | {key, category: .value.category} ]
+                    | if length == 1 then .[0] else empty end' "$overrides" 2>/dev/null)"; then
+                echo "::error::select-findings: the lifecycle-record lookup for existing_issue ${_ei} failed — withholding every finding for this pattern rather than filing a possible duplicate" >&2
+                return 1
+            elif [ -z "$_rec" ]; then
+                _ei_why="no single lifecycle record holds it as an open entry in ${_sf_repo}"
+            else
+                _key="$("$DEVFLOW_JQ" -r '.key | strings' <<<"$_rec")" \
+                  && _fcat="$("$DEVFLOW_JQ" -r '.category | strings' <<<"$_rec")" || {
+                    echo "::error::select-findings: could not read the lifecycle record existing_issue ${_ei} resolved to — withholding every finding for this pattern rather than filing a possible duplicate" >&2
+                    return 1
+                }
+                _ei_n="$_ei"
+            fi
+            [ -z "$_ei_why" ] || echo "select-findings: ignored existing_issue ${_ei} of finding '${_subslug}' (category '${category}') — ${_ei_why}; filing under its composed key" >&2
         fi
-        local _key
-        if ! _key="$("$_SF_HERE/compose-filing-key.sh" "$category" "$_subslug" 2>/dev/null)"; then
-            echo "select-findings: dropped a finding of category '${category}' — compose-filing-key.sh rejected subslug '${_subslug}' (illegal or empties after canonicalization)" >&2
-            i=$(( i + 1 )); continue
+
+        if [ -z "$_ei" ] || [ -n "$_ei_why" ]; then
+            # Precheck the composer so a missing helper is not misread below as a
+            # rejected subslug, which would silently drop every finding.
+            if [ ! -x "$_SF_HERE/compose-filing-key.sh" ]; then
+                echo "::error::select-findings: '$_SF_HERE/compose-filing-key.sh' is missing or not executable — the filing-key composer is unavailable; withholding every finding for this pattern rather than attributing the drop to a rejected input" >&2
+                return 1
+            fi
+            if ! _key="$("$_SF_HERE/compose-filing-key.sh" "$category" "$_subslug" 2>/dev/null)"; then
+                echo "select-findings: dropped a finding of category '${category}' — compose-filing-key.sh rejected subslug '${_subslug}' (illegal or empties after canonicalization)" >&2
+                i=$(( i + 1 )); continue
+            fi
         fi
-        # Legality: constrain the composed key to the meta-issue.sh grammar. A key
-        # outside it exits the filing non-zero and makes the cooldown lookup silently
-        # drop the issue — so drop it here with a breadcrumb.
+
+        # Legality: meta-issue.sh refuses a key outside its grammar and a category
+        # outside the slug grammar, so a finding carrying either is dropped here,
+        # loudly, rather than turned into a failed filing.
         case "$_key" in
             ''|*[!A-Za-z0-9_-]*)
-                echo "select-findings: dropped a finding of category '${category}' — composed key '${_key}' falls outside the [A-Za-z0-9_-]+ grammar" >&2
+                echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — filing key '${_key}' falls outside the [A-Za-z0-9_-]+ grammar" >&2
+                i=$(( i + 1 )); continue ;;
+        esac
+        case "$_fcat" in
+            ''|*[!a-z0-9-]*)
+                echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — category '${_fcat}' for key '${_key}' falls outside the [a-z0-9-]+ grammar" >&2
                 i=$(( i + 1 )); continue ;;
         esac
 
-        # Alias: collapse subslug churn onto an existing record of the SAME category
-        # whose SUBSLUG yields an EQUAL token set. `tokset` is defined once here and
-        # applied to BOTH sides in the same program, so the signature rule cannot
-        # drift. The existing side's subslug is the stored key with its canonical
-        # `<category>-` prefix stripped; a record whose key does not carry that prefix
-        # is not comparable by subslug and is skipped rather than aliased onto.
-        local _existing_key
-        # Distinguish a jq EXECUTION ERROR from a clean empty match. `|| _existing_key=""`
-        # alone reads a thrown/aborted query the same as "no existing record" — fail
-        # OPEN exactly where the alias exists to prevent a duplicate: a churned
-        # subslug would compose a fresh key and file a second issue instead of
-        # aliasing onto the real one, on an already-parsed, schema-3-validated
-        # overrides file where a throw should never happen but a coding error
-        # upstream (or a future jq version's stricter typing) could still trigger
-        # one. Withhold the finding on a jq failure, matching the sibling
-        # `_cat_canon` derivation's `return 1` on the same class of failure.
-        if ! _existing_key="$("$DEVFLOW_JQ" -r --arg cat "$category" --arg pre "$_cat_canon" --arg sub "$_subslug" '
-            def tokset: ascii_downcase | [splits("[^a-z0-9]+")] | map(select(length>0)) | unique | join("-");
-            ($pre + "-") as $prefix
-            | ($sub | tokset) as $sig
-            | [ (.patterns // {}) | to_entries[]
-              | select((.value | objects) != null)
-              | select((.value.category // "") == $cat)
-              | select(.key | startswith($prefix))
-              | select(((.key | ltrimstr($prefix)) | tokset) == $sig)
-              | .key ] | .[0] // ""' "$overrides" 2>/dev/null)"; then
-            echo "::error::select-findings: the alias-lookup query over '${overrides}' exited non-zero for subslug '${_subslug}' — the alias decision is unestablished, so every finding is withheld for this pattern rather than risking a duplicate issue past an unresolved alias" >&2
-            return 1
-        fi
-        if [ -n "$_existing_key" ] && [ "$_existing_key" != "$_key" ]; then
-            echo "select-findings: aliased finding subslug '${_subslug}' (key '${_key}') onto the existing lifecycle record '${_existing_key}' of category '${category}' — equal subslug token set, no second issue" >&2
-            _key="$_existing_key"
-        fi
-
-        # Re-check the grammar on the FINAL key. The composed-key check above ran
-        # BEFORE the alias overwrote `_key`, so an existing overrides record whose key
-        # is illegal (hand-edited, or written by an older/looser writer) would
-        # otherwise be emitted verbatim — and lib/meta-issue.sh refuses it downstream,
-        # turning a silent alias into a failed filing. Drop it here, loudly.
-        case "$_key" in
-            ''|*[!A-Za-z0-9_-]*)
-                echo "select-findings: dropped a finding of category '${category}' — the aliased existing record key '${_key}' falls outside the [A-Za-z0-9_-]+ grammar (the record set holds an illegal key; the finding is withheld rather than filed against it)" >&2
-                i=$(( i + 1 )); continue ;;
-        esac
-
-        # A second finding within this same call that composes to (or aliases onto)
-        # a key already accepted into `_out` — two subslugs canonicalizing to the
-        # same key, or both aliasing onto the same existing record — would otherwise
-        # be accepted twice, double-counting it in `_filed_here`/`filed_this_run` and
-        # in `intervention_issues`. Drop the duplicate rather than filing it again.
+        # Two findings reaching one key — for example two subslugs composing
+        # alike, or two findings naming one issue — would double-count against
+        # the caps and file twice. Drop the second.
         if "$DEVFLOW_JQ" -e --arg key "$_key" 'any(.[]; .key == $key)' <<<"$_out" >/dev/null 2>&1; then
-            echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — key '${_key}' was already accepted earlier in this same selection (duplicate composed key or shared alias target)" >&2
+            echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — key '${_key}' was already accepted earlier in this same selection" >&2
             i=$(( i + 1 )); continue
         fi
 
@@ -383,11 +346,13 @@ devflow_select_findings() {
             i=$(( i + 1 )); continue
         fi
 
-        # Accepted — append the enriched finding, carrying the resolved key + category.
-        _out="$("$DEVFLOW_JQ" -c --arg key "$_key" --arg cat "$category" --arg sub "$_subslug" --argjson f "$_f" '
+        # Accepted — append the enriched finding, carrying the resolved key, category
+        # and issue number.
+        _out="$("$DEVFLOW_JQ" -c --arg key "$_key" --arg cat "$_fcat" --arg sub "$_subslug" --arg ei "$_ei_n" --argjson f "$_f" '
             . + [ { key: $key, subslug: $sub, category: $cat,
                     title: ($f.title // ""), body: ($f.body // ""),
-                    evidence_prs: ($f.evidence_prs // []), rationale: ($f.rationale // "") } ]' <<<"$_out")"
+                    evidence_prs: ($f.evidence_prs // []), rationale: ($f.rationale // "") }
+                  + (if $ei == "" then {} else {existing_issue: ($ei | tonumber | floor)} end) ]' <<<"$_out")"
         _filed_here=$(( _filed_here + 1 ))
         i=$(( i + 1 ))
     done

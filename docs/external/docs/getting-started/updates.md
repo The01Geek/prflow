@@ -30,7 +30,7 @@ Update the plugin on your machine and the cloud files in your repository. They a
     /prflow:init
     ```
 
-    This backfills configuration keys the new release added, refreshes `.prflow/config.schema.json`, and adds any newly shipped prompt-extension `.md.example` files — refreshing an existing example whose content is out of date, while never creating one beside a live `<skill>.md`. Your existing values and arrays are kept. Review the diff before you commit it.
+    This backfills configuration keys the new release added, refreshes `.prflow/config.schema.json`, and adds any newly shipped prompt-extension `.md.example` files — refreshing an existing example whose content is out of date, while never creating one beside a live `<skill>.md`. It also moves a model still set to an earlier shipped Opus default to the current one. Review the diff before you commit it.
   </Step>
 </Steps>
 
@@ -84,7 +84,7 @@ The installer records the exact bytes it wrote for each file it owns. On the nex
   **After you merge or adopt a sidecar, re-run the installer in apply mode** (`--apply`, or `DEVFLOW_APPLY=1` for a `curl | bash` invocation). Merging changes the file's bytes, so the digest the installer recorded goes stale — and for a file the cloud implement gate depends on (`.github/workflows/devflow-implement.yml`, the `setup-project-env` action, or `.prflow/lint-manifest.json`) a stale `.prflow/install-state.json` marker makes the implement run refuse to start on every run until you re-apply. Only the re-apply rebinds the marker to your merged bytes; the apply that preserved the file already warned you and named each affected sidecar.
 </Warning>
 
-`.prflow/config.json` is never rewritten by this mechanism at all. Only newly added keys are backfilled into it.
+`.prflow/config.json` is outside this mechanism and gets no `.prflow-new` copy. It is updated in place, so review its diff.
 
 ### The Version Pin
 

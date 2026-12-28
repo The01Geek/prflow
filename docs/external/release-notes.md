@@ -11,6 +11,22 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## v2.75.0 — December 28, 2026
+
+- **Local `/prflow:implement` runs can keep waiting for a long review.** The review work already done can then be used rather than lost. (#4273)
+- **`/prflow:review` no longer reports a rewritten acceptance criterion as narrowed scope.** The Issue Compliance section can now ask you to check a rewritten criterion against the issue's original. (#4353)
+- **`/prflow:challenge` gives a reason when it recommends more than the smallest fix.** (#4336)
+- **The review-and-fix loop can now keep working on, or report as unresolved, a defect it chose not to fix, instead of approving over it.** (#4370)
+- **The weekly retrospective can mark a repeat of its own open issue with a recurrence comment that carries the finding, instead of filing a duplicate.** A repeat of a change closed as not planned can arrive linked to that earlier decision. (#4379)
+- **The weekly report no longer has a "Won't-fix patterns re-raised this run" section.** (#4379)
+- **`/prflow:review` can explain PRFlow's install manifest to its review agents.** The explanation says that a kept digest for a locally edited file and an empty version stamp are correct. (#4337)
+- **The default Claude model is now Opus 5.6, and `/prflow:init` moves existing repositories to it.** A `claude_model` or `prflow_retrospective.audit_model` left on an earlier shipped Opus default becomes `claude-opus-5-6`; to stay on an older Opus, set `claude_model` under `prflow` and `prflow_implement`. (#4404)
+- **`/prflow:review-and-fix` can now make an open design choice itself to fix a wrong or silently missing result it found.** Such a defect can be fixed in the loop instead of being left for the pull request review to reject. (#4179)
+- **`/prflow:implement` can check a criterion about what instruction text says by reading that text, even when the text describes a stop.** `/prflow:spec` can now word an outcome that an agent produces as what its instructions say. (#4402)
+- **`install.sh` and `/prflow:init` can install at the root of a linked `git worktree`.** (#2622)
+- **`/prflow:implement` checkpoints detect staged changes hidden by Git settings.** A checkpoint can stop to protect local files and staged submodule updates. (#4351)
+- **Node project detection now defaults to Node.js 24.** Your saved Node.js version stays in place. (#4377)
+
 ## v2.74.0 — December 21, 2026
 
 - **Optimize checks the evidence before recommending changes.** It reports gaps in verification separately from findings. (#4341)

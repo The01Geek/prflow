@@ -54,6 +54,11 @@ Fix outside the repository. For each sub-pattern you would return, decide from t
 
 Conflict check: search the existing rules, skills, and docs for anything that contradicts your proposed change. If you find a conflict, reframe as "strengthen rule X" rather than "add rule Y". Document the conflict (or its explicit absence) in the issue body.
 
+Duplicate check: when your dispatch prompt names a duplicate-check list, read it; when you cannot, skip this check and name the failure in `extension_unreadable`. Each entry is an earlier retrospective issue in this repository, `open` or `declined` as not planned. Compare each finding with every entry, reading an issue with `gh issue view <number>` when its title or key suggests a match; name a read that fails in `extension_unreadable`. The same change means the same surface and behavior, not the same topic; when that is unclear, treat it as no match.
+
+- An `open` entry proposes the same change: set the finding's `existing_issue` to its number. This wins over any `declined` match.
+- Otherwise, one or more `declined` entries proposed it: start the finding's `body` with one line linking each such issue with the reason its comments give for the closure (read them with `gh issue view <number> --comments`) — for example `Previously declined as not planned: #<number> (<reason>)` — or `no reason recorded` when they give none, or, linking the number only, `reason could not be read` when the read fails or is refused. Never hold back or drop the finding for this match.
+
 ---
 
 ## § 3 — Counterfactual analysis
@@ -122,7 +127,7 @@ No-options rule: the issue sections have no unresolved implementation decision a
 Print exactly one JSON object to stdout and stop. It carries a `findings` array of one to three elements, ranked with the dominant finding first — or an empty array when § 2's outside-the-repository rule dropped every sub-pattern, and only then:
 
 ```json
-{"findings": [{"subslug", "title", "body", "evidence_prs", "rationale", "projection_disposition", "unmatched_desired_behavior"}, ...], "dropped": [{"subslug", "reason"}, ...]}
+{"findings": [{"subslug", "title", "body", "evidence_prs", "rationale", "projection_disposition", "unmatched_desired_behavior", "existing_issue"?}, ...], "dropped": [{"subslug", "reason"}, ...]}
 ```
 
 Each element of `findings`:
@@ -133,10 +138,11 @@ Each element of `findings`:
 - `rationale` — one sentence naming why this sub-pattern is distinct from the others in the array.
 - `projection_disposition` — exactly `represented`; a missing or different value is ineligible for filing.
 - `unmatched_desired_behavior` — exactly an empty JSON array after the final composition audit. Never omit it or return a finding while it is non-empty.
+- `existing_issue` *(optional)* — the JSON integer number of the open issue § 2's duplicate check matched; omit it otherwise.
 
 Top-level:
 - `dropped` *(optional)* — one element per sub-pattern § 2's outside-the-repository rule dropped: its `subslug`, formed as a finding's, and a one-sentence `reason` naming where the fix lies and why no owned-surface change would avoid the failure, or that this is unclear. Omit it when that rule dropped nothing.
-- `extension_unreadable` *(optional)* — include this one string key only when the consumer prompt-extension file was present but could not be read, or a file it tells you to read could not be read; its value names the path and the read failure. Omit it in every other case. The return stays exactly one JSON object — the `findings` array plus at most these two optional keys — with nothing else on stdout.
+- `extension_unreadable` *(optional)* — include this one string key only when the consumer prompt-extension file was present but could not be read, or a file or issue it, your dispatch prompt or § 2 tells you to read could not be read; its value names what could not be read and why. Omit it in every other case. The return stays exactly one JSON object — the `findings` array plus at most these two optional keys — with nothing else on stdout.
 
 There is no `excluded` field, no `targets[]`, no PR. You return a spec; you do not edit.
 
@@ -160,4 +166,4 @@ BODY1="$(mktemp)"; BODY2="$(mktemp)"   # one per finding — never a fixed share
    ]}'
 ```
 
-This worked example shows the **two-finding** case. For **one** finding, drop the `sub2`/`t2`/`b2`/`prs2`/`r2` flags, the second `mktemp`, and the second array element. For **three**, add a third `sub3`/`t3`/`b3`/`prs3`/`r3` flag group, a third `mktemp`, and a third array element, following the same shape. For **none**, use `findings: []`. For each sub-pattern § 2 dropped, add a `--arg dsubN "<subslug>" --arg dwhyN "<reason>"` pair and a `{subslug:$dsubN, reason:$dwhyN}` element to a top-level `dropped` array. Emit **one** array element when the category is a single fixable thing, up to **three** when it lumps distinct sub-patterns — dominant first. Print the `jq` output and stop.
+This worked example shows the **two-finding** case. For **one** finding, drop the `sub2`/`t2`/`b2`/`prs2`/`r2` flags, the second `mktemp`, and the second array element. For **three**, add a third `sub3`/`t3`/`b3`/`prs3`/`r3` flag group, a third `mktemp`, and a third array element, following the same shape. For **none**, use `findings: []`. For a finding with an `existing_issue`, add `--argjson eiN <number>` and `existing_issue:$eiN` to its element. For each sub-pattern § 2 dropped, add a `--arg dsubN "<subslug>" --arg dwhyN "<reason>"` pair and a `{subslug:$dsubN, reason:$dwhyN}` element to a top-level `dropped` array. Emit **one** array element when the category is a single fixable thing, up to **three** when it lumps distinct sub-patterns — dominant first. Print the `jq` output and stop.

@@ -60,7 +60,7 @@ Nothing here is committed for you. Initialization creates no Git commit on any p
 
 <Accordion title="Configuration and schema">
   - Creates `.prflow/config.json` from the shipped example when the file is absent.
-  - Backfills newly added keys at any nesting depth when the file already exists. Your values always win, and arrays you tuned, such as tool allowlists, are left alone.
+  - Backfills newly added keys at any nesting depth when the file already exists. It can also update settings an earlier release wrote; for example, it moves a model still set to an earlier shipped Opus default to the current one (see [Core Settings](/docs/configuration/core-settings#staying-on-an-older-opus)). Review the diff before you commit it.
   - Refreshes `.prflow/config.schema.json` to the schema of the release you installed, so your editor validates against the current field set.
 </Accordion>
 

@@ -1,0 +1,8 @@
+Installer bookkeeping. This PR changes `.prflow/install-manifest.json`, which the PRFlow installer writes. The facts below cover only that file; a `.prflow/install-state.json` digest that does not match the committed file is still a defect.
+
+- An `artifacts` digest records the bytes the installer last wrote for that file, or found there already matching its own copy, which can differ from the committed file. A file the installer preserved because it carried local edits keeps its previous digest on purpose. A digest that differs from the committed file is therefore neither a defect nor an untrue line, and replacing it with the committed file's digest would let the next upgrade overwrite the local edits.
+- An `offered` digest, where the manifest has one, records the upstream bytes the installer wrote to a `.prflow-new` sidecar instead of to the file, so it differs from the committed file by design until that file takes those bytes.
+- An empty `prflow_version_stamp` means the installer owns no pin. It is neither a defect nor an untrue line.
+- A commit SHA in one field and a release tag in another are not by themselves a mismatch: when `installed_from_ref` holds a tag, the `prflow_version` beside it can be the commit that tag resolved to. A `.prflow/config.json` pin that stays unchanged when the manifest records a different install can still be a real mismatch.
+
+Checklist verifiers: when an item re-checks a prior finding (it carries `prior_ref` or `prior_evidence`) that rests only on a manifest digest that differs from the committed file, an empty stamp, or both, the re-check reason "the prior evidence was wrong" is met. On an item that re-checks no prior finding, those digest and empty-stamp facts do not change the grade your other rules give.

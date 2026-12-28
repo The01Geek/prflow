@@ -29,7 +29,7 @@ The shipped `devflow-retrospective.yml` workflow runs the same loop on a weekly 
 | --- | --- | --- | --- | --- |
 | `prflow_retrospective.enabled` | Boolean | Scaffold: `true` | Declarative in the current release. Setting it to false does not prevent direct invocation of `retrospective-weekly`. | `"enabled": true` |
 | `prflow_retrospective.retrospective_model` | String model identifier | Scaffold: `claude-sonnet-5` | Controls analysis cost and capability. | `"retrospective_model": "claude-sonnet-5"` |
-| `prflow_retrospective.audit_model` | String model identifier | Scaffold: `claude-opus-5` | Controls audit cost and capability. | `"audit_model": "claude-opus-5"` |
+| `prflow_retrospective.audit_model` | String model identifier | Scaffold: `claude-opus-5-6` | Controls audit cost and capability. | `"audit_model": "claude-opus-5-6"` |
 | `prflow_retrospective.implementation_branch_prefix` | String | `claude/` | Helps select pull requests. Labels and linked issues can also select them. | `"implementation_branch_prefix": "claude/"` |
 | `prflow_retrospective.watched_authors` | Array of login strings | Falls back to `prflow.allowed_bots` | Restricts the primary author population. | `"watched_authors": ["my-bot"]` |
 
@@ -70,7 +70,7 @@ The shipped `devflow-retrospective.yml` workflow runs the same loop on a weekly 
   "prflow_retrospective": {
     "enabled": true,
     "retrospective_model": "claude-sonnet-5",
-    "audit_model": "claude-opus-5",
+    "audit_model": "claude-opus-5-6",
     "implementation_branch_prefix": "claude/",
     "min_occurrences": 2,
     "cooldown_days": 3,

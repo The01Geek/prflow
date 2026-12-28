@@ -51,7 +51,8 @@ these helper-owned keys, overwriting a generator-supplied value of any of them:
                               needs: issue-acceptance.md for an issue_acceptance item or one a
                               Stricter disclosure reaches, prior-ref.md for an item carrying
                               prior_ref or prior_evidence, rejected-finding.md for an item
-                              carrying rejections
+                              carrying rejections, installer-bookkeeping.md for every item
+                              when changes_install_manifest holds
     disclosed, criteria_file  the disclosures reaching the item, and the criteria path (an
                               issue_acceptance or disclosed item, and every item when
                               criteria.json is usable, below)
@@ -1065,7 +1066,8 @@ _ATTEMPT_RE = re.compile(r"\A(?P<id>.+)\.a(?P<k>[1-9][0-9]{0,5})\.json\Z")
 _RULES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "skills", "review", "verifier-rules")
 _RULES = (("issue_acceptance", "issue-acceptance.md"), ("prior_ref", "prior-ref.md"),
-          ("rejection", "rejected-finding.md"))
+          ("rejection", "rejected-finding.md"), ("installer", "installer-bookkeeping.md"))
+_INSTALL_MANIFEST = ".prflow/install-manifest.json"
 _STRICTER = "Stricter than criterion "
 _REJECTED = 'Finding rejected "'
 PR_ABSENT = object()
@@ -1159,9 +1161,16 @@ def _rule_paragraphs():
     return rules
 
 
+def changes_install_manifest(files):
+    """Whether the setup record's changed-file list ``files`` has a row for the install manifest;
+    False when ``files`` is not a list."""
+    return isinstance(files, list) and any(
+        isinstance(row, dict) and row.get("p") == _INSTALL_MANIFEST for row in files)
+
+
 def _setup_fields(lay):
-    """``(item keys, pr)`` from the engine-setup record; ``pr`` is the record's ``pr`` value, or
-    ``PR_ABSENT`` when the key is missing."""
+    """``(item keys, pr, manifest changed)`` from the engine-setup record; ``pr`` is the record's
+    ``pr`` value, or ``PR_ABSENT`` when the key is missing."""
     record, bad = _load(lay["setup"], "setup_record", dict)
     if bad:
         raise _Refusal("error", bad["error"], bad["detail"])
@@ -1197,7 +1206,7 @@ def _setup_fields(lay):
         raise _Refusal("error", "setup_record_unusable", "dependency_sources is not a list of non-empty strings")
     if deps:
         keys["dependency_sources"] = deps
-    return keys, record.get("pr", PR_ABSENT)
+    return keys, record.get("pr", PR_ABSENT), changes_install_manifest(record.get("files"))
 
 
 def _criteria_entries(lay):
@@ -1322,7 +1331,7 @@ def _criteria_usable(lay, criteria, fresh, warnings):
     return False
 
 
-def _item_file(item, lay, base_keys, rules, disclosed, criteria_usable, rejections):
+def _item_file(item, lay, base_keys, rules, disclosed, criteria_usable, rejections, manifest_changed):
     out = {k: v for k, v in item.items() if k not in _ITEM_STATE_KEYS}
     out.update(base_keys, attempt=1)
     acceptance = item.get("category") == "issue_acceptance"
@@ -1335,6 +1344,8 @@ def _item_file(item, lay, base_keys, rules, disclosed, criteria_usable, rejectio
         paragraphs += rules["prior_ref"]
     if rejections:
         paragraphs += rules["rejection"]
+    if manifest_changed:
+        paragraphs += rules["installer"]
     if paragraphs:
         out["grading_rules"] = paragraphs
     if disclosed:
@@ -1355,7 +1366,7 @@ def prepare(checklist_file):
     checklist, bad = _load(lay["checklist"], "checklist", list)
     if bad:
         raise _Refusal("error", bad["error"], bad["detail"])
-    base_keys, pr = _setup_fields(lay)
+    base_keys, pr, manifest_changed = _setup_fields(lay)
     rules = _rule_paragraphs()
     warnings = []
     os.makedirs(lay["verdicts"], exist_ok=True)
@@ -1387,7 +1398,7 @@ def prepare(checklist_file):
     criteria = _criteria_entries(lay)
     records, reach = _disclosures(lines, criteria, fresh)
     criteria_usable = _criteria_usable(lay, criteria, fresh, warnings)
-    files = [(i, _item_file(it, lay, base_keys, rules, reach.get(i, []), criteria_usable, rejections))
+    files = [(i, _item_file(it, lay, base_keys, rules, reach.get(i, []), criteria_usable, rejections, manifest_changed))
              for i, it in fresh]
     failure = _write_item_files(lay["items"], files)
     if failure:

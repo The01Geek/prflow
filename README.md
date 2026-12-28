@@ -174,7 +174,7 @@ in [Cloud triggers](https://prflow.ai/docs/runs/cloud/triggers).
 
 ## Project configuration
 
-The local tier needs **no config** — every value has a built-in default. To customize, run `/prflow:init` to scaffold `.prflow/config.json` from PRFlow's shipped template (it never clobbers a config you've filled in) and refresh `.prflow/config.schema.json` (your editor reads it for autocomplete + field descriptions).
+The local tier needs **no config** — every value has a built-in default. To customize, run `/prflow:init` to scaffold `.prflow/config.json` from PRFlow's shipped template and refresh `.prflow/config.schema.json` (your editor reads it for autocomplete + field descriptions).
 
 Common keys the skills read: documentation paths (`docs.internal`, `docs.external`, `docs.release_notes_file`, `docs.changelog_file`, `docs.labels`), the workpad marker (`prflow.workpad_marker`), the bot allowlist (`prflow.allowed_bots`), the review base (`base_branch`), retrospective settings (`prflow_retrospective.*`), and — cloud tier only — runtime provisioning (`setup.*`) and the plugin ref (`prflow_version`). See [Configuration settings](https://prflow.ai/docs/configuration/settings).
 

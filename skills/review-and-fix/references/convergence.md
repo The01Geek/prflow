@@ -6,7 +6,7 @@ Before looping back to Step 1 from iteration N ≥ 2, decide whether iteration N
 
 1. Few fixes: fewer than 3 such fixes this iteration.
 2. Small fix-diff: fewer than 30 changed lines of such code in this iteration's fix commits (start from `git diff HEAD~{commits_this_iter}..HEAD --shortstat` and subtract the excluded hunks).
-3. No new findings: no corroborated or confirmed Critical/Important finding in iteration N's Phase 3 that is not the same finding (Phase 3.2's same-finding rule) as one of N-1's (carried advisory findings are not new).
+3. No new findings: no corroborated or confirmed Critical/Important finding in iteration N's Phase 3 that is not the same finding (Phase 3.2's same-finding rule) as one of N-1's (carried advisory findings are not new), and no open row of effective severity Critical or Important (`fix-delta-gate.md`) first recorded in iteration N whose own reason is not one that closes an open row.
 
 An operand you cannot establish fails its condition.
 

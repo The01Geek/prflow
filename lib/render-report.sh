@@ -139,10 +139,9 @@ devflow_render_report() {
     # reads (no new summary key, no new producer). `regressed` is a CUMULATIVE
     # state (a standing `newest occurrence > last fix` comparison over the whole
     # history), NOT a this-run event, so the heading deliberately carries no
-    # "this run" time claim — unlike the run-scoped won't-fix re-raise section. An
-    # old-shaped summary whose pre-existing `.patterns` carries a regressed entry
-    # therefore renders this section too — the one pre-existing-shape summary that
-    # also surfaces a section gated on a newer status.
+    # "this run" time claim. An old-shaped summary whose pre-existing `.patterns`
+    # carries a regressed entry therefore renders this section too — the one
+    # pre-existing-shape summary that also surfaces a section gated on a newer status.
     # Omitted when no pattern is regressed.
     local regressed_n
     # Same type-test + numeric-degrade guard the sections above use; the element
@@ -290,20 +289,6 @@ devflow_render_report() {
             | ((.selected | numbers) // 0) as $selected
             | "- `\(.tag // "(unnamed)")` — Stage B received \($delivered) of \($total) occurrence bundles"
               + (if $delivered < $selected then " (\($selected - $delivered) selected bundle(s) failed to fetch)" else "" end)'
-    fi
-
-    # Won't-fix re-raised (issue #788) — patterns re-filed this run whose meta-issue
-    # was previously closed NOT_PLANNED. The lifecycle deliberately re-raises a
-    # recurring won't-fix; name each one and the one durable off-switch (a human
-    # `dismissed{}` entry) so the maintainer's decision is re-raised visibly.
-    local declined_refiled_n
-    # Type-tested for the reason `skips_n`/`withheld_n` document above.
-    declined_refiled_n="$(echo "$summary_json" | "$DEVFLOW_JQ" -r 'if (.declined_refiled // [] | type) == "array" then (.declined_refiled // [] | length) else empty end' 2>/dev/null || true)"
-    case "$declined_refiled_n" in ''|*[!0-9]*) declined_refiled_n=0 ;; esac
-    if [ "$declined_refiled_n" -gt 0 ]; then
-        printf '\n## Won'"'"'t-fix patterns re-raised this run\n\n'
-        printf 'These recurred after being closed not-planned. To stop one permanently, run `retro-helper.sh dismiss <pattern-key>`, which adds it to the learnings store'"'"'s `dismissed{}` map.\n\n'
-        _rr_emit declined_refiled '(.declined_refiled // [])[] | "- `\(. | tostring)`"'
     fi
 
     # Recurring intervention targets (issue #520) — report-only: the files/areas

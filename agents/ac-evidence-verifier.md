@@ -285,7 +285,11 @@ is `satisfied` only when your executed command drove the input that must be refu
 the stated refusal or breadcrumb; otherwise report it `unestablished` (`reason: unresolved`) and
 name in `command-run` which insufficient proxy was offered — agent-obeyed routing prose, a
 by-construction argument, a passing-assertion count, a digest or hash match, or a diagnostic-only
-report of the failure state. A criterion stating no refusal keeps the evidence rules above.
+report of the failure state. A criterion stating no refusal keeps the evidence rules above, as
+does one whose own words claim only what a text written for an agent or a person to read says or
+instructs, whatever outcome that text names; what a program, agent or run does is never such a
+claim, whatever text it follows or class the criterion carries, and neither is a criterion open
+to both readings.
 `claim-traced: no` is the expected disposition on a `command`
 criterion, whose claim the claim verifier traces; its *Sibling criteria* trace still binds a
 `satisfied` and is recorded in `evidence`. Never claim a step you did not perform; a
