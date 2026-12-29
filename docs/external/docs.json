@@ -160,6 +160,17 @@
   "footer": {
     "socials": {
       "github": "https://github.com/The01Geek/prflow"
-    }
+    },
+    "links": [
+      {
+        "header": "Company",
+        "items": [
+          {
+            "label": "Radman LLC",
+            "href": "https://radman.ai"
+          }
+        ]
+      }
+    ]
   }
 }

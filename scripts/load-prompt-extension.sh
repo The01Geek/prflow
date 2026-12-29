@@ -62,7 +62,7 @@
 #     (`level in (2, 3)`), so whether a '###' line terminates depends on the level the
 #     document used — unlike this helper, where '###' is always content. It matches the
 #     name case-INsensitively.
-#   * scripts/workpad.py splits on '## ' in `_split_sections` and matches the heading
+#   * scripts/workpad_body.py splits on '## ' in `_split_sections` and matches the heading
 #     name case-INsensitively in its sibling `_find_section` (the split and the match
 #     are two functions; `_split_sections` performs no name comparison of its own).
 #   * this one terminates only on '## ' (a '###' line is section content) and matches

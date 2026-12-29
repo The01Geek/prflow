@@ -6,6 +6,7 @@
 # Output path is echoed to stdout; everything else goes to stderr.
 # Exit 2 if the PR branch is not a retrospected branch (kind == "skip").
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the sourced sibling resolver (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -52,19 +53,19 @@ fi
 PR_JSON="$("$DEVFLOW_GH" pr view "$PR" --repo "$REPO" --json number,headRefName,baseRefName,headRefOid,mergeCommit,mergedAt,createdAt,author,title,body,additions,deletions,files,labels,closingIssuesReferences)" \
   || { echo "::error::fetch-pr-context: failed to fetch PR metadata for PR ${PR}" >&2; exit 1; }
 
-BRANCH="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .headRefName)"
-BASE_REF="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .baseRefName)"
-HEAD_SHA="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .headRefOid)"
-MERGE_COMMIT_SHA="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r '.mergeCommit.oid // ""')"
-MERGED_AT="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .mergedAt)"
-CREATED_AT="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .createdAt)"
-AUTHOR_RAW="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r '.author.login')"
+BRANCH="$(echo "$PR_JSON" | devflow_jq -r .headRefName)"
+BASE_REF="$(echo "$PR_JSON" | devflow_jq -r .baseRefName)"
+HEAD_SHA="$(echo "$PR_JSON" | devflow_jq -r .headRefOid)"
+MERGE_COMMIT_SHA="$(echo "$PR_JSON" | devflow_jq -r '.mergeCommit.oid // ""')"
+MERGED_AT="$(echo "$PR_JSON" | devflow_jq -r .mergedAt)"
+CREATED_AT="$(echo "$PR_JSON" | devflow_jq -r .createdAt)"
+AUTHOR_RAW="$(echo "$PR_JSON" | devflow_jq -r '.author.login')"
 AUTHOR="${AUTHOR_RAW%\[bot\]}"
-TITLE="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .title)"
-BODY="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .body)"
-ADDITIONS="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .additions)"
-DELETIONS="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -r .deletions)"
-CHANGED_FILES="$(echo "$PR_JSON" | "$DEVFLOW_JQ" '[.files[].path]')"
+TITLE="$(echo "$PR_JSON" | devflow_jq -r .title)"
+BODY="$(echo "$PR_JSON" | devflow_jq -r .body)"
+ADDITIONS="$(echo "$PR_JSON" | devflow_jq -r .additions)"
+DELETIONS="$(echo "$PR_JSON" | devflow_jq -r .deletions)"
+CHANGED_FILES="$(echo "$PR_JSON" | devflow_jq '[.files[].path]')"
 
 # ── 2. Classify retrospection kind ───────────────────────────────────────────
 # Mirror lib/scan.sh's union predicate (label / closes-issue / prefix) so
@@ -101,10 +102,10 @@ case "$IMPL_PREFIX" in
         echo "fetch-pr-context: .prflow_retrospective.implementation_branch_prefix holds the number '$IMPL_PREFIX', not a branch prefix - using the default 'claude/'" >&2
         IMPL_PREFIX='claude/' ;;
 esac
-LABELS_JSON="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -c '.labels // []')"
-CLOSING_JSON="$(echo "$PR_JSON" | "$DEVFLOW_JQ" -c '.closingIssuesReferences // []')"
+LABELS_JSON="$(echo "$PR_JSON" | devflow_jq -c '.labels // []')"
+CLOSING_JSON="$(echo "$PR_JSON" | devflow_jq -c '.closingIssuesReferences // []')"
 # argjson-ok: watched labels closing -- per-PR bounded operands (one PR's label list and closing-issue refs, plus a constant boolean), never corpus-sized (issue #895)
-KIND="$("$DEVFLOW_JQ" -rn --arg branch "$BRANCH" --argjson watched true --arg impl_prefix "$IMPL_PREFIX" \
+KIND="$(devflow_jq -rn --arg branch "$BRANCH" --argjson watched true --arg impl_prefix "$IMPL_PREFIX" \
     --argjson labels "$LABELS_JSON" --argjson closing "$CLOSING_JSON" -f "$HERE/classify-pr-kind.jq")"
 if [ "$KIND" = "skip" ]; then
     echo "fetch-pr-context: branch $BRANCH is not a retrospected branch" >&2
@@ -145,7 +146,7 @@ devflow_issue_from_branch() {
 
 # 1. GitHub's linkage. A wrong-typed `closingIssuesReferences` makes the jq read
 #    fail; that is a miss, not an abort.
-ISSUE_FROM_CLOSING="$(echo "$CLOSING_JSON" | "$DEVFLOW_JQ" -r '.[0].number // empty' 2>/dev/null || true)"
+ISSUE_FROM_CLOSING="$(echo "$CLOSING_JSON" | devflow_jq -r '.[0].number // empty' 2>/dev/null || true)"
 # 2. The body keyword. Keep the pattern ANSI-C quoted in a variable: inline, a
 #    bracket's `\t` matches the letter `t`, not a tab.
 ISSUE_FROM_BODY=""
@@ -188,9 +189,9 @@ if [ "$ISSUE_NUMBER" != "null" ]; then
       || { echo "::error::fetch-pr-context: failed to fetch issue ${ISSUE_NUMBER} for PR ${PR}" >&2; exit 1; }
     _ISSUE_COMMENTS_RAW="$("$DEVFLOW_GH" api "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" --paginate)" \
       || { echo "::error::fetch-pr-context: failed to fetch issue comments for issue ${ISSUE_NUMBER}" >&2; exit 1; }
-    ISSUE_COMMENTS_RAW="$(printf '%s' "$_ISSUE_COMMENTS_RAW" | "$DEVFLOW_JQ" -s "$_JQ_PAGES_TO_OBJECTS")"
+    ISSUE_COMMENTS_RAW="$(printf '%s' "$_ISSUE_COMMENTS_RAW" | devflow_jq -s "$_JQ_PAGES_TO_OBJECTS")"
     # Normalize issue comments to {author, body, createdAt}
-    ISSUE_COMMENTS_NORM="$(echo "$ISSUE_COMMENTS_RAW" | "$DEVFLOW_JQ" '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), body: (.body // ""), createdAt: (.created_at // "")}]')"
+    ISSUE_COMMENTS_NORM="$(echo "$ISSUE_COMMENTS_RAW" | devflow_jq '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), body: (.body // ""), createdAt: (.created_at // "")}]')"
     # `labels` normalization is TOTAL over every JSON shape (mirrors the §5b `norm`
     # def below): an array of label objects → their names, an array of strings →
     # themselves, and a wrong-type/missing `labels` → []. A non-total extraction
@@ -199,7 +200,7 @@ if [ "$ISSUE_NUMBER" != "null" ]; then
     # must fail closed to [] exactly as the PR leg does.
     # The comments ride stdin ahead of the issue: a native Windows jq.exe cannot open a
     # `<(…)` process-substitution path, so no file operand is used (#1050).
-    ISSUE_JSON="$(printf '%s\n%s\n' "$ISSUE_COMMENTS_NORM" "$ISSUE_RAW" | "$DEVFLOW_JQ" -n \
+    ISSUE_JSON="$(printf '%s\n%s\n' "$ISSUE_COMMENTS_NORM" "$ISSUE_RAW" | devflow_jq -n \
         'input as $comments | inputs | {title: (.title // ""), body: (.body // ""), labels: ((.labels // []) | if type == "array" then map(if type == "object" then (.name // "") else . end) else [] end), comments: $comments}')"
 fi
 
@@ -217,7 +218,7 @@ fi
 # alive in a deployment whose PR-label applies fail (scripts/apply-labels.sh is
 # best-effort). Any jq error → false.
 # argjson-ok: pr_labels issue -- per-PR bounded operands (one PR's label list and one linked issue's JSON), never corpus-sized (issue #895)
-PR_DEVFLOW_PROVENANCE="$("$DEVFLOW_JQ" -n --argjson pr_labels "$LABELS_JSON" --argjson issue "$ISSUE_JSON" '
+PR_DEVFLOW_PROVENANCE="$(devflow_jq -n --argjson pr_labels "$LABELS_JSON" --argjson issue "$ISSUE_JSON" '
     def norm: (if type == "array" then map(if type == "object" then (.name // "") else . end) else [] end);
     (($pr_labels | norm) + (($issue.labels // []) | norm)) | any(. == "PRFlow")
 ' 2>/dev/null)" || PR_DEVFLOW_PROVENANCE=""
@@ -236,26 +237,26 @@ esac
 # ── 6. Review comments (inline diff comments) ────────────────────────────────
 _REVIEW_COMMENTS_RAW="$("$DEVFLOW_GH" api "repos/${REPO}/pulls/${PR}/comments" --paginate)" \
   || { echo "::error::fetch-pr-context: failed to fetch review comments for PR ${PR}" >&2; exit 1; }
-REVIEW_COMMENTS_RAW="$(printf '%s' "$_REVIEW_COMMENTS_RAW" | "$DEVFLOW_JQ" -s "$_JQ_PAGES_TO_OBJECTS")"
-REVIEW_COMMENTS="$(echo "$REVIEW_COMMENTS_RAW" | "$DEVFLOW_JQ" '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), body: (.body // ""), path: (.path // ""), line: (.line // null), createdAt: (.created_at // "")}]')"
+REVIEW_COMMENTS_RAW="$(printf '%s' "$_REVIEW_COMMENTS_RAW" | devflow_jq -s "$_JQ_PAGES_TO_OBJECTS")"
+REVIEW_COMMENTS="$(echo "$REVIEW_COMMENTS_RAW" | devflow_jq '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), body: (.body // ""), path: (.path // ""), line: (.line // null), createdAt: (.created_at // "")}]')"
 
 # ── 7. PR conversation comments ───────────────────────────────────────────────
 _PR_COMMENTS_RAW="$("$DEVFLOW_GH" api "repos/${REPO}/issues/${PR}/comments" --paginate)" \
   || { echo "::error::fetch-pr-context: failed to fetch PR conversation comments for PR ${PR}" >&2; exit 1; }
-PR_COMMENTS_RAW="$(printf '%s' "$_PR_COMMENTS_RAW" | "$DEVFLOW_JQ" -s "$_JQ_PAGES_TO_OBJECTS")"
-PR_COMMENTS="$(echo "$PR_COMMENTS_RAW" | "$DEVFLOW_JQ" '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), body: (.body // ""), createdAt: (.created_at // "")}]')"
+PR_COMMENTS_RAW="$(printf '%s' "$_PR_COMMENTS_RAW" | devflow_jq -s "$_JQ_PAGES_TO_OBJECTS")"
+PR_COMMENTS="$(echo "$PR_COMMENTS_RAW" | devflow_jq '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), body: (.body // ""), createdAt: (.created_at // "")}]')"
 
 # ── 8. PR reviews ─────────────────────────────────────────────────────────────
 _PR_REVIEWS_RAW="$("$DEVFLOW_GH" api "repos/${REPO}/pulls/${PR}/reviews" --paginate)" \
   || { echo "::error::fetch-pr-context: failed to fetch PR reviews for PR ${PR}" >&2; exit 1; }
-PR_REVIEWS_RAW="$(printf '%s' "$_PR_REVIEWS_RAW" | "$DEVFLOW_JQ" -s "$_JQ_PAGES_TO_OBJECTS")"
-PR_REVIEWS="$(echo "$PR_REVIEWS_RAW" | "$DEVFLOW_JQ" '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), state: (.state // ""), body: (.body // ""), submittedAt: (.submitted_at // "")}]')"
+PR_REVIEWS_RAW="$(printf '%s' "$_PR_REVIEWS_RAW" | devflow_jq -s "$_JQ_PAGES_TO_OBJECTS")"
+PR_REVIEWS="$(echo "$PR_REVIEWS_RAW" | devflow_jq '[.[] | {author: ((.user | if type == "object" then .login else null end) // ""), state: (.state // ""), body: (.body // ""), submittedAt: (.submitted_at // "")}]')"
 
 # ── 9. Commits ────────────────────────────────────────────────────────────────
 _COMMITS_RAW="$("$DEVFLOW_GH" api "repos/${REPO}/pulls/${PR}/commits" --paginate)" \
   || { echo "::error::fetch-pr-context: failed to fetch commits for PR ${PR}" >&2; exit 1; }
-COMMITS_RAW="$(printf '%s' "$_COMMITS_RAW" | "$DEVFLOW_JQ" -s "$_JQ_PAGES_TO_OBJECTS")"
-COMMITS="$(echo "$COMMITS_RAW" | "$DEVFLOW_JQ" '[.[] | {sha: .sha, author_login: (.author.login // ""), committer_login: (.committer.login // ""), committed_at: (.commit.committer.date // ""), message: (.commit.message // ""), parents_count: ((.parents // []) | length)}]')"
+COMMITS_RAW="$(printf '%s' "$_COMMITS_RAW" | devflow_jq -s "$_JQ_PAGES_TO_OBJECTS")"
+COMMITS="$(echo "$COMMITS_RAW" | devflow_jq '[.[] | {sha: .sha, author_login: (.author.login // ""), committer_login: (.committer.login // ""), committed_at: (.commit.committer.date // ""), message: (.commit.message // ""), parents_count: ((.parents // []) | length)}]')"
 
 # ── 10. Diff ──────────────────────────────────────────────────────────────────
 DIFF_BYTE_CAP="$(devflow_conf '.prflow_retrospective.diff_byte_cap' 204800)"
@@ -316,12 +317,12 @@ if [ "$DIFF_FETCH_OK" -ne 0 ] || [ "$DIFF_LEN" -gt "$DIFF_BYTE_CAP" ]; then
     DIFF_JSON="null"
     DIFF_TRUNCATED="true"
 else
-    DIFF_JSON="$(printf '%s' "$DIFF_RAW" | "$DEVFLOW_JQ" -Rs '.')"
+    DIFF_JSON="$(printf '%s' "$DIFF_RAW" | devflow_jq -Rs '.')"
     DIFF_TRUNCATED="false"
 fi
 
 # diffstat: simple "<n> files changed, +A -D" summary
-NUM_FILES="$(echo "$CHANGED_FILES" | "$DEVFLOW_JQ" 'length')"
+NUM_FILES="$(echo "$CHANGED_FILES" | devflow_jq 'length')"
 DIFFSTAT="${NUM_FILES} files changed, +${ADDITIONS} -${DELETIONS}"
 
 # ── 11. Signals ───────────────────────────────────────────────────────────────
@@ -335,7 +336,7 @@ _JQ_TMP="$(mktemp -d)"
 trap 'rm -rf "$_JQ_TMP"' EXIT
 
 # review_comments_count
-REVIEW_COMMENTS_COUNT="$(echo "$REVIEW_COMMENTS" | "$DEVFLOW_JQ" 'length')"
+REVIEW_COMMENTS_COUNT="$(echo "$REVIEW_COMMENTS" | devflow_jq 'length')"
 
 # post_bot_commits: non-merge commits dated after (or undated) the run boundary — the earliest
 # timeline `ready_for_review` by a [bot] actor or the [bot]-stripped PR author.
@@ -357,7 +358,7 @@ if [ $_TL_EXIT -ne 0 ]; then
 else
     # Never map a non-array page to [] (as _JQ_PAGES_TO_OBJECTS does): an
     # unusable response must stay distinguishable from a timeline with no event.
-    _TL_BOUNDARY="$(printf '%s' "$_TL_RAW" | "$DEVFLOW_JQ" -rs --arg author "$AUTHOR" '
+    _TL_BOUNDARY="$(printf '%s' "$_TL_RAW" | devflow_jq -rs --arg author "$AUTHOR" '
         if length == 0 then "unusable: no timeline pages"
         elif any(.[]; type != "array") then "unusable: a timeline page is " + ([.[] | type | select(. != "array")][0]) + ", not an array"
         else ([add[]
@@ -377,10 +378,10 @@ else
         "boundary "*)
             # Every PR has a commit: an empty list is an unusable commits page
             # (_JQ_PAGES_TO_OBJECTS maps one to []), never a count of 0.
-            if echo "$COMMITS" | "$DEVFLOW_JQ" -e 'length > 0' >/dev/null; then
-                POSTRUN_SHAS="$(echo "$COMMITS" | "$DEVFLOW_JQ" -c --arg t "${_TL_BOUNDARY#boundary }" \
+            if echo "$COMMITS" | devflow_jq -e 'length > 0' >/dev/null; then
+                POSTRUN_SHAS="$(echo "$COMMITS" | devflow_jq -c --arg t "${_TL_BOUNDARY#boundary }" \
                     '[.[] | select((.parents_count // 1) < 2) | select(.committed_at > $t or .committed_at == "") | .sha]')"
-                POST_BOT_COMMITS="$(echo "$POSTRUN_SHAS" | "$DEVFLOW_JQ" 'length')"
+                POST_BOT_COMMITS="$(echo "$POSTRUN_SHAS" | devflow_jq 'length')"
             else
                 printf 'fetch-pr-context: commit list empty or unusable; post_bot_commits=unavailable\n' >&2
             fi ;;
@@ -435,14 +436,14 @@ else
     _CI_JQ_PROG='[inputs] as $pages | if ($pages | length) == 0 then error("no check-run pages") else [$pages[] | (.check_runs | if type == "array" then . else error("check_runs not an array") end)[] | if type == "object" then . else error("non-object check-run") end | select(.conclusion != null and .conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped" and .conclusion != "cancelled" and .conclusion != "stale")] | map({name: (((.name | strings) // "") | .[0:120]), conclusion: (.conclusion | tostring)}) end'
     # One list feeds both the count and ci_failed_checks, so they cannot disagree.
     # A run's name is free text its workflow author sets: bound it.
-    _CI_FAILED="$(echo "$_CI_RUNS_JSON" | "$DEVFLOW_JQ" -cn "$_CI_JQ_PROG" 2>/dev/null || true)"
-    _CI_COUNT="$(echo "$_CI_FAILED" | "$DEVFLOW_JQ" 'length' 2>/dev/null || true)"
+    _CI_FAILED="$(echo "$_CI_RUNS_JSON" | devflow_jq -cn "$_CI_JQ_PROG" 2>/dev/null || true)"
+    _CI_COUNT="$(echo "$_CI_FAILED" | devflow_jq 'length' 2>/dev/null || true)"
     if [ -z "$_CI_COUNT" ] || ! [[ "$_CI_COUNT" =~ ^[0-9]+$ ]]; then
         CI_STATUS_UNKNOWN="true"
         CI_FAILURES="1"
         # Re-run for the diagnostic alone: without it the filter's distinct
         # error() messages, and a broken jq, all read as one unusable body.
-        _CI_JQ_ERR="$(echo "$_CI_RUNS_JSON" | "$DEVFLOW_JQ" -n "$_CI_JQ_PROG" 2>&1 >/dev/null || true)"
+        _CI_JQ_ERR="$(echo "$_CI_RUNS_JSON" | devflow_jq -n "$_CI_JQ_PROG" 2>&1 >/dev/null || true)"
         # Keep this one line: a caller splits our stderr on newlines into
         # separate records, so an unstripped body fragments into phantom rows.
         printf 'fetch-pr-context: check-runs body yielded no usable count; ci_status_unknown=true; %.120s; body began: %.200s\n' \
@@ -457,7 +458,7 @@ fi
 # The workpad lives on the ISSUE thread (ISSUE_COMMENTS_RAW), not the PR
 # conversation thread — reading it from the PR thread (the old bug) left it
 # ~always empty, so the workpad signal in cheap-gate.jq was inert.
-WORKPAD_BODY="$(echo "$ISSUE_COMMENTS_RAW" | "$DEVFLOW_JQ" -r '[.[] | select(((.body | strings) // "") | test("<!-- prflow:workpad -->"; "i"))] | first | .body // ""')"
+WORKPAD_BODY="$(echo "$ISSUE_COMMENTS_RAW" | devflow_jq -r '[.[] | select(((.body | strings) // "") | test("<!-- prflow:workpad -->"; "i"))] | first | .body // ""')"
 WORKPAD_FINAL_STATUS=""
 REFLECTIONS="[]"
 # reflections_friction_count: the number of reflection bullets that force LLM
@@ -487,7 +488,7 @@ else
     # coupled the strip to a single-word status vocabulary and would mis-gate a
     # future multi-word status (e.g. "In Progress" → "Progress"). The glyphs are
     # matched as literal byte sequences, so the strip is locale-independent.
-    # The glyph SET below must stay in sync with workpad.py's `_STATUS_GLYPHS`
+    # The glyph SET below must stay in sync with workpad_body.py's `_STATUS_GLYPHS`
     # (the single source of truth that *writes* the glyph); enumerating the exact
     # set — rather than a broad "strip any leading symbol" — is deliberate, so a
     # corrupt/hand-edited status with an UNKNOWN leading symbol is preserved (not
@@ -521,7 +522,7 @@ else
     # a `### ` heading — all fail closed to friction so a future taxonomy section
     # cannot silently become non-friction). The `### ℹ️ Notes` heading literal and
     # the `ℹ️`/`📝` glyphs are a COUPLED INVARIANT hard-copied from
-    # scripts/workpad.py's `_REFLECTION_SUBSECTIONS` / `_REFLECTION_KINDS` (this
+    # scripts/workpad_body.py's `_REFLECTION_SUBSECTIONS` / `_REFLECTION_KINDS` (this
     # inline heredoc cannot `import` workpad.py); lib/test/run.sh pins the couple.
     # The output is a JSON object {reflections, friction_count}; `reflections` keeps
     # its existing flat-string-array shape and contents byte-for-byte.
@@ -533,7 +534,7 @@ import os, re, json
 import sys
 sys.stdout.reconfigure(newline="\n")
 body = os.environ.get('DEVFLOW_WORKPAD_BODY', '')
-# Coupled with scripts/workpad.py _REFLECTION_SUBSECTIONS / _REFLECTION_KINDS.
+# Coupled with scripts/workpad_body.py _REFLECTION_SUBSECTIONS / _REFLECTION_KINDS.
 NOTES_HEADING = '### ℹ️ Notes'
 NOTE_GLYPH = 'ℹ️'
 out, friction, in_section, cur_heading = [], 0, False, None
@@ -590,12 +591,12 @@ PYEOF
     # rather than defaulting to friction_count 0 and silently routing a possibly
     # friction-bearing run to the clean path (fail-open). The `::warning::`
     # names the shape so the substitution is not silent.
-    if ! printf '%s' "$REFLECTION_PARSE" | "$DEVFLOW_JQ" -e 'has("reflections") and has("friction_count")' >/dev/null 2>&1; then
+    if ! printf '%s' "$REFLECTION_PARSE" | devflow_jq -e 'has("reflections") and has("friction_count")' >/dev/null 2>&1; then
         echo "::warning::fetch-pr-context: reflection parse produced no valid JSON for PR ${PR}; a present-but-unparseable reflection block is treated as friction (fail toward analysis)" >&2
         REFLECTION_PARSE='{"reflections":["<unparsed reflection block>"],"friction_count":1}'
     fi
-    REFLECTIONS="$(printf '%s' "$REFLECTION_PARSE" | "$DEVFLOW_JQ" -c '.reflections')"
-    REFLECTION_FRICTION_COUNT="$(printf '%s' "$REFLECTION_PARSE" | "$DEVFLOW_JQ" -r '.friction_count')"
+    REFLECTIONS="$(printf '%s' "$REFLECTION_PARSE" | devflow_jq -c '.reflections')"
+    REFLECTION_FRICTION_COUNT="$(printf '%s' "$REFLECTION_PARSE" | devflow_jq -r '.friction_count')"
     # Defensive: an empty/non-digit derivation (e.g. jq itself vanished) also fails
     # toward analysis — substitute 1, not 0, so a broken derivation over-analyzes
     # rather than reading as zero friction (same fail-direction as the guard above).
@@ -635,9 +636,9 @@ TTM_HOURS="$(DEVFLOW_MERGED_AT="$MERGED_AT" DEVFLOW_CREATED_AT="$CREATED_AT" pyt
 # leg alongside the comments closes the fail-open hole where a /review run that left no
 # progress comment made review_reject_outstanding vacuously false (issue #895).
 printf '%s' "$PR_REVIEWS_RAW" > "$_JQ_TMP/pr_reviews_raw.json"
-REVIEW_VERDICTS_BUNDLE="$(echo "$PR_COMMENTS_RAW" | "$DEVFLOW_JQ" -L "$HERE" --slurpfile reviews "$_JQ_TMP/pr_reviews_raw.json" -f "$HERE/review-verdict-union.jq")"
-REVIEW_VERDICTS="$(echo "$REVIEW_VERDICTS_BUNDLE" | "$DEVFLOW_JQ" -c '.verdicts // []')"
-REVIEW_VERDICT_UNPARSED_COUNT="$(echo "$REVIEW_VERDICTS_BUNDLE" | "$DEVFLOW_JQ" -r '.unparsed // 0')"
+REVIEW_VERDICTS_BUNDLE="$(echo "$PR_COMMENTS_RAW" | devflow_jq -L "$HERE" --slurpfile reviews "$_JQ_TMP/pr_reviews_raw.json" -f "$HERE/review-verdict-union.jq")"
+REVIEW_VERDICTS="$(echo "$REVIEW_VERDICTS_BUNDLE" | devflow_jq -c '.verdicts // []')"
+REVIEW_VERDICT_UNPARSED_COUNT="$(echo "$REVIEW_VERDICTS_BUNDLE" | devflow_jq -r '.unparsed // 0')"
 # Never leave either empty: REVIEW_REJECT_OUTSTANDING is derived from the array below and
 # the count is passed with --argjson, so an empty split aborts the whole bundle assembly.
 if [ -z "$REVIEW_VERDICTS" ]; then
@@ -660,11 +661,11 @@ esac
 # is a REJECT, OR when any TIMESTAMP-LESS entry is a REJECT (the one-directional
 # rule). review_verdicts already places the sorted timestamped partition first, so
 # its last timestamped element is the chronologically-last verdict.
-REVIEW_REJECT_OUTSTANDING="$(echo "$REVIEW_VERDICTS" | "$DEVFLOW_JQ" -f "$HERE/review-reject-outstanding.jq")"
+REVIEW_REJECT_OUTSTANDING="$(echo "$REVIEW_VERDICTS" | devflow_jq -f "$HERE/review-reject-outstanding.jq")"
 
 # workpad_body as JSON string (null if empty)
 if [ -n "$WORKPAD_BODY" ]; then
-    WORKPAD_BODY_JSON="$("$DEVFLOW_JQ" -Rs '.' <<<"$WORKPAD_BODY")"
+    WORKPAD_BODY_JSON="$(devflow_jq -Rs '.' <<<"$WORKPAD_BODY")"
 else
     WORKPAD_BODY_JSON="null"
 fi
@@ -688,9 +689,9 @@ case "$WORKPAD_BODY" in
 esac
 
 # implement_summary_comment: best-effort
-IMPLEMENT_SUMMARY="$(echo "$PR_COMMENTS_RAW" | "$DEVFLOW_JQ" -r '[.[] | select((.body | strings) // "" | test("Claude finished|/implement #"; "i"))] | first | .body // ""')"
+IMPLEMENT_SUMMARY="$(echo "$PR_COMMENTS_RAW" | devflow_jq -r '[.[] | select((.body | strings) // "" | test("Claude finished|/implement #"; "i"))] | first | .body // ""')"
 if [ -n "$IMPLEMENT_SUMMARY" ]; then
-    IMPLEMENT_SUMMARY_JSON="$("$DEVFLOW_JQ" -Rs '.' <<<"$IMPLEMENT_SUMMARY")"
+    IMPLEMENT_SUMMARY_JSON="$(devflow_jq -Rs '.' <<<"$IMPLEMENT_SUMMARY")"
 else
     IMPLEMENT_SUMMARY_JSON="null"
 fi
@@ -711,7 +712,7 @@ while IFS= read -r SHA; do
         continue
     fi
     # .files[].patch is legitimately absent for binary or empty files — skip those per-file
-    PATCH="$(echo "$_PATCH_JSON" | "$DEVFLOW_JQ" -r '[.files[] | select(has("patch")) | .patch] | join("\n")')" || {
+    PATCH="$(echo "$_PATCH_JSON" | devflow_jq -r '[.files[] | select(has("patch")) | .patch] | join("\n")')" || {
         echo "::warning::fetch-pr-context: unusable commit patch response for ${SHA} on PR ${PR}" >&2
         continue
     }
@@ -724,9 +725,9 @@ while IFS= read -r SHA; do
         echo "::warning::fetch-pr-context: human_postbot_diff for PR ${PR} exceeded diff_byte_cap (${DIFF_BYTE_CAP}); truncated" >&2
         break
     fi
-done < <(echo "$POSTRUN_SHAS" | "$DEVFLOW_JQ" -r '.[]')
+done < <(echo "$POSTRUN_SHAS" | devflow_jq -r '.[]')
 if [ -n "$PATCHES" ]; then
-    HUMAN_POSTBOT_DIFF="$("$DEVFLOW_JQ" -Rs '.' <<<"$PATCHES")"
+    HUMAN_POSTBOT_DIFF="$(devflow_jq -Rs '.' <<<"$PATCHES")"
 fi
 
 # ── 13. Write output ──────────────────────────────────────────────────────────
@@ -767,7 +768,7 @@ printf '%s' "$REFLECTIONS"              > "$_JQ_TMP/reflections.json"
 printf '%s' "$IMPLEMENT_SUMMARY_JSON"   > "$_JQ_TMP/implement_summary_comment.json"
 
 # argjson-ok: pr additions deletions diff_truncated issue_number review_reject_outstanding review_verdict_unparsed_count review_comments_count post_bot_commits ci_failures_during_pr ci_status_unknown pr_devflow_provenance reflections_friction_count base_update_checkpoint4_present ttm_hours -- all bounded scalars (numbers, booleans, null, or the string "unavailable" for post_bot_commits), never corpus-sized; every corpus-sized operand here is routed via --slurpfile (issue #895)
-"$DEVFLOW_JQ" -n \
+devflow_jq -n \
     --argjson pr "$PR" \
     --arg repo "$REPO" \
     --arg kind "$KIND" \

@@ -316,9 +316,8 @@ devflow_render_report() {
               + (((.representative_summary | strings) // "") | gsub("\n";" ") | if length > 220 then .[0:217] + "…" else . end)'
     fi
 
-    # Issues filed — one per actionable pattern (the loop proposes, not disposes:
-    # each pattern becomes a GitHub issue for the normal implement -> review pipeline)
-    printf '\n## Issues filed\n\n'
+    # One entry per posted finding, a new issue or a comment on an open one.
+    printf '\n## Issues filed or commented on\n\n'
     local issues_count
     issues_count="$(echo "$summary_json" | "$DEVFLOW_JQ" -r 'if (.intervention_issues // [] | type) == "array" then (.intervention_issues // [] | map(select(type == "object")) | length) else empty end' 2>/dev/null || true)"
     # `_None filed._` is a POSITIVE assertion of fact, so it must never be printed
@@ -334,7 +333,7 @@ devflow_render_report() {
     if [ "$issues_count" -eq 0 ]; then
         printf '_None filed._\n'
     elif [ "$issues_count" -gt 0 ]; then
-        # Name each filed issue by its filing KEY and its CATEGORY (issue #893): a
+        # Name each entry by its filing KEY and its CATEGORY (issue #893): a
         # finding now files under an opaque `<category>-<subslug>` key, so the bare
         # `tag` alone no longer tells the maintainer which category it bounds. Both
         # producers (the findings-array path and the legacy bare-category path) now

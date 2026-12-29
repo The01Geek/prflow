@@ -129,7 +129,7 @@ def _read_json(path, want):
             value = json.load(fh)
     except FileNotFoundError:
         return None, f"{os.path.basename(path)} absent"
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         return None, f"{os.path.basename(path)} unreadable ({type(e).__name__})"
     if not isinstance(value, want):
         return None, f"{os.path.basename(path)} is not a JSON {'array' if want is list else 'object'}"

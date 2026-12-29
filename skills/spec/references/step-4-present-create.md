@@ -41,8 +41,9 @@ story are not approval of that draft. Without confirmation, pause at todo 6.
    dispatch nothing and disclose it as below. Otherwise load `references/step-3-6-audit-dispatch.md` (the audit file) if unloaded and dispatch one generator, before each
    generator dispatch running `rm -f "<absolute claims path>"`, the claims path being
    `.prflow/tmp/spec/<slug>/issue-verify-claims-<slug>.json` made absolute. Then write
-   `.prflow/tmp/spec/<slug>/issue-verify-inputs-<slug>.md`: `Decisions record:`, the widened-issue line, user decisions
-   and rule rulings the audit file's *Dispatch* gives an auditor, then `Draft sections:`, the draft's Desired Behavior and
+   `.prflow/tmp/spec/<slug>/issue-verify-inputs-<slug>.md`, never putting the decisions record's path in it: under
+   `Decisions record:`, copy in the widened-issue line and every user decision and rule ruling the audit file's
+   *Dispatch* gives an auditor, then under `Draft sections:`, the draft's Desired Behavior and
    Acceptance Criteria copied verbatim. After the generator replies, run the plan command below and dispatch together
    one verifier per `criterion` or `no criterion` line it prints, holding that line's ids; the plan, never the reply,
    decides the ids and the dropped count. Each list worker is `subagent_type: prflow:verification-list-worker`, or

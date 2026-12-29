@@ -118,6 +118,8 @@
 #   --apply     / DEVFLOW_APPLY=1    write the changes (required to upgrade)
 # ============================================================================
 set -euo pipefail
+devflow_cfg_jq() { "$DEVFLOW_CFG_JQ" "$@"; }
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 REPO="${DEVFLOW_REPO:-The01Geek/prflow}"
 REF="${DEVFLOW_REF:-main}"
@@ -181,8 +183,8 @@ devflow_read_config_string() {
     elif jq.exe --version >/dev/null 2>&1; then DEVFLOW_CFG_JQ=jq.exe
     fi
   fi
-  if [ -n "$DEVFLOW_CFG_JQ" ] && "$DEVFLOW_CFG_JQ" --version >/dev/null 2>&1; then
-    if DEVFLOW_CFG_VALUE="$("$DEVFLOW_CFG_JQ" -e -r --arg k "$2" '(.[$k] // "") | if type == "string" then . else error("\($k) is not a string") end' \
+  if [ -n "$DEVFLOW_CFG_JQ" ] && devflow_cfg_jq --version >/dev/null 2>&1; then
+    if DEVFLOW_CFG_VALUE="$(devflow_cfg_jq -e -r --arg k "$2" '(.[$k] // "") | if type == "string" then . else error("\($k) is not a string") end' \
         "$1" 2>/dev/null)"; then
       DEVFLOW_CFG_VALUE="$(devflow_strip_cr "$DEVFLOW_CFG_VALUE")"  # jq.exe writes CRLF
       DEVFLOW_CFG_BACKEND=jq
@@ -251,7 +253,7 @@ set_config_version() {
   # Surface a broken explicit override at the earliest, cheapest point: the
   # runtime helpers honor DEVFLOW_JQ verbatim (never probed), so without this
   # breadcrumb the misconfiguration first detonates far from its cause.
-  if [ -n "${DEVFLOW_JQ:-}" ] && ! "$DEVFLOW_JQ" --version >/dev/null 2>&1; then
+  if [ -n "${DEVFLOW_JQ:-}" ] && ! devflow_jq --version >/dev/null 2>&1; then
     log "warning: DEVFLOW_JQ is set to '$DEVFLOW_JQ' but it does not execute; falling back for this step — fix DEVFLOW_JQ before running PRFlow."
   fi
   devflow_read_config_string "$cfg" prflow_version

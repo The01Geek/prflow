@@ -83,11 +83,10 @@ include "slugify";
 # outlive the lifecycle that replaced it, and introduces no second regression
 # mechanism.
 #
-# `audit`-kind entries are a LEGACY-DATA-ONLY read path: since #152 the loop files
-# an issue per pattern and no longer opens autonomous audit PRs, so nothing
-# produces new `audit` entries. Historical `audit` rows still parse here (old
-# fix_history is preserved) but are the fix source only for a category with no
-# lifecycle record.
+# `audit`-kind entries are a LEGACY-DATA-ONLY read path: since #152 the loop no
+# longer opens autonomous audit PRs, so nothing produces new `audit`
+# entries. Historical `audit` rows still parse here (old fix_history is preserved)
+# but are the fix source only for a category with no lifecycle record.
 
 # Grouping tags for an implementation entry: v2 `categories`, falling back to
 # v1 `theme_tags`. Defined once so occurrences_for and the tag-collection

@@ -22,15 +22,15 @@ Bind the caller's operands verbatim; a standalone `/prflow:review` passes none, 
 - `issue` → `$ISSUE_OVERRIDE`, exactly like `--issue`;
 - `pr` → `$PR_NUMBER`; `none` leaves it unset;
 - `entry_kind` and `iteration` → Phase 3.1's plan and the brief (§0.4); `prior_phase3_findings`, a file path (a `primary` entry at iteration ≥ 2) → the brief's prior findings;
-- `source_view` → `$SOURCE_VIEW`; `none` leaves it unset.
+- `source_view` → `$SOURCE_VIEW`; an engine entry that receives `none` or no `source_view` binds `config`, and a standalone review keeps the value `SKILL.md` bound from the flags.
 
 Run the setup helper once. It fetches the diff and PR fields, caches the diff, materializes the source views, finds the related issue, and last, in copy mode, snapshots the working tree for Phase 3.2's dirty-tree check:
 
 ```bash
-.prflow/vendor/prflow/scripts/review-dirty-tree.sh engine-setup --mode <mode> --pr <pr-number> --run-id <run-id> --issue <issue>
+.prflow/vendor/prflow/scripts/review-dirty-tree.sh engine-setup --mode <mode> --source-view <source-view> --pr <pr-number> --run-id <run-id> --issue <issue>
 ```
 
-`<mode>` is `pr` for a PR without `head_override`, `head-override` with it, and `current-branch` with no PR (omit `--pr`). Add `--source-view <$SOURCE_VIEW>` when it is set. Omit `--run-id` when the caller passed none (the helper mints the key) and `--issue` when `$ISSUE_OVERRIDE` is unset; the helper drops an `--issue` value that is not a number (a leading `#` aside) with a warning and finds the issue as if none was passed. Every value is a literal.
+`<mode>` is `pr` for a PR without `head_override`, `head-override` with it, and `current-branch` with no PR (omit `--pr`). `<source-view>` is `$SOURCE_VIEW`. Omit `--run-id` when the caller passed none (the helper mints the key) and `--issue` when `$ISSUE_OVERRIDE` is unset; the helper drops an `--issue` value that is not a number (a leading `#` aside) with a warning and finds the issue as if none was passed. Every value is a literal.
 
 Route on its one JSON line:
 

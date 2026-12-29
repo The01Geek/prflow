@@ -74,7 +74,8 @@ emit() { printf '%s\n' "$1" >&3; }
 # separate reference to look up the arm. Guard-class 2 still holds: this is a fixed string,
 # not a selection input, and its wording avoids the tr/sed/wc/cut/head tokens the suite greps
 # the file for.
-_route() { echo "route: $1" >&2; }
+_route() { echo "route: $1$ROUTE_NOTE" >&2; }
+ROUTE_NOTE=""  # set where git refuses to clear a recorded base upstream (3.5)
 # Shared next-action text for the UNVERIFIED arms.
 _ROUTE_UNVERIFIED='record the breadcrumb above; continue with base freshness unverified'
 # Shared route line for the two UPDATED push-success arms; interpolates $BASE/$BEHIND at call time.
@@ -154,12 +155,31 @@ fi
 
 # Record the pre-checkpoint SHA and the current branch for the recovery/restore arms.
 PRE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
-BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-if [ -z "$PRE_SHA" ] || [ -z "$BRANCH" ] || [ "$BRANCH" = "HEAD" ]; then
+# Never `git rev-parse --abbrev-ref HEAD`: it prints `heads/<name>` when a tag shares the
+# name, and the push below would create that branch (#3563).
+BRANCH="$(git branch --show-current 2>/dev/null || true)"
+if [ -z "$PRE_SHA" ] || [ -z "$BRANCH" ]; then
   echo "update-branch-checkpoint: could not resolve HEAD SHA or a branch name (detached HEAD or corrupt repo) — nothing merged" >&2
   _route "$_ROUTE_UNVERIFIED"
   emit "UNVERIFIED"
   exit 3
+fi
+
+# (3.5) Read the recorded upstream; the push section below explains why from config. Git records
+# origin's base as the upstream of a branch cut from `origin/<base>`, and following it would push
+# unreviewed commits to the base (issue #4424). Drop it before any later exit, because the caller
+# may push after each; where git refuses the config write, every later `route:` line says so. Only
+# `origin` is matched: git records a PR from a fork's own `<base>`, which must push there, just as
+# it records the base through a second remote.
+PUSH_REMOTE="$(git config --get "branch.$BRANCH.remote" 2>/dev/null || true)"
+PUSH_REF="$(git config --get "branch.$BRANCH.merge" 2>/dev/null || true)"
+if [ "$BRANCH" != "$BASE" ] && [ "$PUSH_REMOTE $PUSH_REF" = "origin refs/heads/$BASE" ]; then
+  PUSH_REF=""
+  if git config --unset-all "branch.$BRANCH.merge"; then
+    echo "update-branch-checkpoint: branch $BRANCH had the base origin/$BASE as its upstream; cleared it" >&2
+  else
+    ROUTE_NOTE=" (WARNING: git could not clear the base origin/$BASE as the upstream of $BRANCH, so never push it with a bare git push; git push -u origin HEAD is safe)"
+  fi
 fi
 
 # (4) Fetch the base with an explicit destination refspec, so refs/remotes/origin/$BASE
@@ -259,8 +279,6 @@ _reject_restore() {  # message
 # differs from its PR target ref (a shepherd worktree checked out as `worktree-pr-N` against
 # `issue-N-…`) MUST set an upstream before the checkpoint runs; otherwise this arm pushes to
 # `origin/<local name>` — a ref nothing is watching — and reports UPDATED.
-PUSH_REMOTE="$(git config --get "branch.$BRANCH.remote" 2>/dev/null || true)"
-PUSH_REF="$(git config --get "branch.$BRANCH.merge" 2>/dev/null || true)"
 # A local upstream (`.`) has no remote to push to; treat it as "no usable upstream".
 case "$PUSH_REMOTE" in .) PUSH_REMOTE="" ;; esac
 if [ -n "$PUSH_REMOTE" ] && [ -n "$PUSH_REF" ]; then
@@ -269,7 +287,7 @@ else
   PUSH_REMOTE=origin
   PUSH_REF="refs/heads/$BRANCH"
   PUSH_SET_UPSTREAM=1
-  echo "update-branch-checkpoint: branch $BRANCH has no usable upstream (an adopted branch not yet pushed) — pushing to $PUSH_REMOTE/$BRANCH and setting it as the upstream. If this branch's PR target ref is NOT named '$BRANCH', set the correct upstream and re-run: this push would otherwise land on a ref nothing is watching." >&2
+  echo "update-branch-checkpoint: branch $BRANCH has no usable upstream — pushing to $PUSH_REMOTE/$BRANCH and setting it as the upstream. If this branch's PR target ref is NOT named '$BRANCH', set the correct upstream and re-run: this push would otherwise land on a ref nothing is watching." >&2
 fi
 
 # --- push HEAD to the resolved destination. `HEAD:<full ref>` also removes the
@@ -296,18 +314,25 @@ _push_or_recover() {
   # asserting "remote advanced" as fact. Integrate the SAME resolved destination ref the push
   # targets (preserving the base-merge commit) and retry the push exactly once — a non-race
   # refusal simply fails the retry too and terminates in the honest PUSH_REJECTED/restore arm.
-  echo "update-branch-checkpoint: push refused; integrating $PUSH_REMOTE/$PUSH_REF (in case the remote ref advanced) and retrying the push once" >&2
-  # Fetch the destination ref by its full name and merge FETCH_HEAD — never a reconstructed
-  # `origin/<local branch>` remote-tracking name, which is exactly what broke on a
-  # name-mismatched checkout. FETCH_HEAD is the ref we just fetched, so the merge cannot
-  # target a different one, and this needs no assumption about the checkout's configured
-  # fetch refspec covering the branch.
-  git fetch "$PUSH_REMOTE" "$PUSH_REF" || _reject_restore "update-branch-checkpoint: could not fetch $PUSH_REMOTE/$PUSH_REF to integrate; branch restored to pre-checkpoint SHA"
-  if ! git merge --no-edit FETCH_HEAD; then
-    # A conflicted integrate is aborted and the branch restored — this is remote
-    # divergence, never the base-merge CONFLICT contract.
-    git merge --abort >/dev/null 2>&1 || true
-    _reject_restore "update-branch-checkpoint: integrating $PUSH_REMOTE/$PUSH_REF conflicted (remote divergence); merge aborted and branch restored to pre-checkpoint SHA"
+  #
+  # Never integrate another remote's <base>: the refusal is what keeps the feature branch off a base
+  # that moved, and a retry after merging it would land there (issue #4424). Retry the push alone.
+  if [ "$BRANCH" != "$BASE" ] && [ "$PUSH_REF" = "refs/heads/$BASE" ]; then
+    echo "update-branch-checkpoint: push refused; the recorded upstream is named like the base, so retrying the push once without integrating it" >&2
+  else
+    echo "update-branch-checkpoint: push refused; integrating $PUSH_REMOTE/$PUSH_REF (in case the remote ref advanced) and retrying the push once" >&2
+    # Fetch the destination ref by its full name and merge FETCH_HEAD — never a reconstructed
+    # `origin/<local branch>` remote-tracking name, which is exactly what broke on a
+    # name-mismatched checkout. FETCH_HEAD is the ref we just fetched, so the merge cannot
+    # target a different one, and this needs no assumption about the checkout's configured
+    # fetch refspec covering the branch.
+    git fetch "$PUSH_REMOTE" "$PUSH_REF" || _reject_restore "update-branch-checkpoint: could not fetch $PUSH_REMOTE/$PUSH_REF to integrate; branch restored to pre-checkpoint SHA"
+    if ! git merge --no-edit FETCH_HEAD; then
+      # A conflicted integrate is aborted and the branch restored — this is remote
+      # divergence, never the base-merge CONFLICT contract.
+      git merge --abort >/dev/null 2>&1 || true
+      _reject_restore "update-branch-checkpoint: integrating $PUSH_REMOTE/$PUSH_REF conflicted (remote divergence); merge aborted and branch restored to pre-checkpoint SHA"
+    fi
   fi
   if _do_push; then
     _route_updated
@@ -319,10 +344,13 @@ _push_or_recover() {
 
 # --- base-merge conflict emitter (shared by the direct and post-unshallow arms). ---
 _emit_conflict() {
+  local push_with=""
+  # A bare `git push` can fail with no recorded upstream, so name the push that sets one.
+  [ "$PUSH_SET_UPSTREAM" -eq 0 ] || push_with=" with git push -u origin HEAD"
   {
     echo "update-branch-checkpoint: base merge of origin/$BASE conflicted. Conflicted paths:"
     git diff --name-only --diff-filter=U
-    echo "route: resolve the conflicts, run the project test suite, git add + git commit to conclude the merge, push, and re-run the changed-contract sweep. Regenerate known generated artifacts instead of hand-merging them; if you cannot establish whether the conflicted file is generated, stop and mark it needs-human-reconciliation rather than hand-merging. Preserve base additions in append-only records; abort and retry when a moving base produced an implausibly broad merge. Record the conflicted files. When the suite is unavailable, commit and push with a locally-unverified note. When the suite fails, git merge --abort and hard-stop."
+    _route "resolve the conflicts, run the project test suite, git add + git commit to conclude the merge, push$push_with, and re-run the changed-contract sweep. Regenerate known generated artifacts instead of hand-merging them; if you cannot establish whether the conflicted file is generated, stop and mark it needs-human-reconciliation rather than hand-merging. Preserve base additions in append-only records; abort and retry when a moving base produced an implausibly broad merge. Record the conflicted files. When the suite is unavailable, commit and push with a locally-unverified note. When the suite fails, git merge --abort and hard-stop."
   } >&2
   emit "CONFLICT"
   exit 2

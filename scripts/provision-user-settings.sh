@@ -46,6 +46,7 @@
 #      be written. In every exit-2 case the existing file is left BYTE-FOR-BYTE
 #      UNCHANGED and a specific `devflow-settings:` breadcrumb names the cause.
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the resolver sourced from the sibling lib/ directory
 # (issue #247); best-effort — a copied/vendored deployment without lib/ falls back to
@@ -73,7 +74,7 @@ fi
 SETTINGS_DIR="$HOME_DIR/.claude"
 SETTINGS="$SETTINGS_DIR/settings.json"
 
-if ! "$DEVFLOW_JQ" --version >/dev/null 2>&1; then
+if ! devflow_jq --version >/dev/null 2>&1; then
   warn "no usable jq (missing or not executable); cannot provision $SETTINGS (install jq, or set DEVFLOW_JQ to a working jq/jq.exe, then re-run /prflow:init)."
   exit 2
 fi
@@ -120,7 +121,7 @@ if [ -f "$SETTINGS" ]; then
   fi
   case "$settings_content" in
     *[![:space:]]*)
-      if ! EXISTING="$("$DEVFLOW_JQ" . "$SETTINGS" 2>/dev/null)"; then
+      if ! EXISTING="$(devflow_jq . "$SETTINGS" 2>/dev/null)"; then
         warn "existing $SETTINGS is not valid JSON; left it unchanged and provisioned no task-tools opt-in (fix or remove it, then re-run /prflow:init)."
         exit 2
       fi
@@ -130,14 +131,14 @@ fi
 
 # The defaults this helper merges in. The merge below is `$defaults * $existing`, so
 # the user's value wins at every depth and only the absent key is filled.
-DEFAULTS="$("$DEVFLOW_JQ" -n --arg k "$TODO_VAR" '{ env: { ($k): "1" } }')"
+DEFAULTS="$(devflow_jq -n --arg k "$TODO_VAR" '{ env: { ($k): "1" } }')"
 
 # Type-guard every object-valued path the merge recurses THROUGH (the root and `env`),
 # derived FROM $defaults so a wrong-typed value there is caught rather than crashing the
 # merge (object * array/scalar) or silently dropping the opt-in. A genuine LEAF is a
 # user-wins clobber and is not flagged. Capture with `if !` so the guard's OWN jq fails
 # CLOSED. Mirrors provision-local-settings.sh's sweep.
-if ! BAD_SHAPE="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r --argjson defaults "$DEFAULTS" '
+if ! BAD_SHAPE="$(printf '%s' "$EXISTING" | devflow_jq -r --argjson defaults "$DEFAULTS" '
   . as $root
   | if ($root | type) != "object" then
       "the file is valid JSON but not a JSON object (\($root | type))"
@@ -162,12 +163,12 @@ fi
 # Already present in the file (any value, present-null included) → idempotent no-op with
 # its own breadcrumb, file left byte-identical. `has` on the guaranteed-object-or-absent
 # `env` distinguishes an absent key (fill it) from a present one (leave it).
-if printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -e --arg k "$TODO_VAR" '(.env // {}) | has($k)' >/dev/null 2>&1; then
+if printf '%s' "$EXISTING" | devflow_jq -e --arg k "$TODO_VAR" '(.env // {}) | has($k)' >/dev/null 2>&1; then
   log "$SETTINGS already sets env.$TODO_VAR (the task-tools opt-in); left it unchanged."
   exit 0
 fi
 
-if ! MERGED="$("$DEVFLOW_JQ" -n --argjson defaults "$DEFAULTS" --argjson existing "$EXISTING" '$defaults * $existing')"; then
+if ! MERGED="$(devflow_jq -n --argjson defaults "$DEFAULTS" --argjson existing "$EXISTING" '$defaults * $existing')"; then
   warn "could not compute the provisioned settings for $SETTINGS (merge failed); left it unchanged."
   exit 2
 fi

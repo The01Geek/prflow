@@ -104,19 +104,9 @@ Read the project's `CLAUDE.md` and `README` (or equivalent) with the file-read t
 Enumerate the top-level structure:
 ```bash
 # Top-level structure
-# An unquoted glob must survive zsh's default `nomatch`, which would otherwise refuse to run
-# the command at all — a SKIPPED enumeration that reads like an empty one. The guard turns
-# nomatch off under native zsh and is a no-op elsewhere ($ZSH_VERSION unset -> `&&`
-# short-circuits, `|| :` stays rc-0). With nomatch off an unmatched glob leaves $1 the
-# literal pattern, so `[ -e "$1" ]` decides match-vs-no-match structurally: no `2>/dev/null`
-# to hide a real error, and exactly one of the three arms can print. An empty directory and a
-# PERMISSION-unlistable one both leave the glob unmatched, so the second arm separates those
-# two -- it tests mode bits only, so a failure with another cause (dead mount, EIO) still
-# reaches the empty arm. Listing needs BOTH the read bit (to name the entries) and the search
-# bit (to stat them for the trailing `/`), so that arm tests both. All three arms print on
-# stdout so a caller capturing stdout can still tell "nothing here" from "could not look".
-# Unhandled: bash's `failglob`,
-# where an unmatched pattern aborts `set --` before it runs.
+# The first line stops zsh from refusing an unmatched glob. The not-listable line covers
+# missing permissions only: a listing that fails for another reason, such as a dead mount,
+# can print the no-subdirectories line.
 [ -n "${ZSH_VERSION:-}" ] && setopt nonomatch || :
 set -- */
 if [ -e "$1" ]; then

@@ -76,7 +76,7 @@ _LAST_UPDATED_RE = re.compile(
     r"^\*\*Last updated:\*\*\s+(\d{4})-(\d{2})-(\d{2})\s", re.MULTILINE
 )
 _STATUS_RE = re.compile(r"^\*\*Status:\*\*\s+(.*?)\s*$", re.MULTILINE)
-# Accepts the same row shapes workpad.py's own `_TOP_LEVEL_CHECKBOX_RE` does — a `*`
+# Accepts the same row shapes workpad_body.py's own `_TOP_LEVEL_CHECKBOX_RE` does — a `*`
 # bullet and a capital-X tick included. A narrower pattern silently discards every
 # timestamped note under a row it fails to match rather than reporting unestablished.
 _TOP_LEVEL_RE = re.compile(r"^[-*]\s+\[[ xX]\]\s+\*\*(?P<phase>[^*]+)\*\*")

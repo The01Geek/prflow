@@ -41,7 +41,7 @@ The local tier runs **with zero configuration** — every value already has a bu
 - **Ships the whole PR, not a fragment** — grounded in *your* architecture and patterns, with the tests the change actually needs, on production code. [How it's different →](#how-its-different)
 - **Review that fixes what it finds — and audits itself** — the review-and-fix loop applies fixes and re-reviews until it approves, then a separate **shadow pass** re-checks the approval. [Skills and agents →](#skills-and-agents)
 - **Docs stay in sync** — internal docs, external docs, and release notes kept aligned with the code in the same run.
-- **It learns every week** — a [retrospective loop](#the-self-improving-loop) reads the trail of merged PRs and files human-reviewed issues that prevent the next recurring failure.
+- **It learns every week** — a [retrospective loop](#the-self-improving-loop) reads the trail of merged PRs and proposes human-reviewed changes that prevent the next recurring failure.
 - **Zero-config to start** — the local tier runs entirely inside Claude Code with no infrastructure; an optional [cloud tier](https://prflow.ai/docs/runs/cloud/setup) runs it autonomously on GitHub.
 
 > ▶ **[Read the PRFlow documentation →](https://prflow.ai/docs)**
@@ -180,13 +180,13 @@ Common keys the skills read: documentation paths (`docs.internal`, `docs.externa
 
 ## The self-improving loop
 
-Every bot-authored PR leaves evidence — review comments, post-bot commits, CI signals, workpad state. Once a week, **`/prflow:retrospective-weekly`** reads the accumulated trail, finds failure patterns that recur, and files a **human-reviewed** issue proposing the smallest change that would prevent the next occurrence (a CLAUDE.md tweak, a skill extension, a missing doc, a new lint rule). You triage it, and it runs through the normal implement → review pipeline like any other change.
+Every bot-authored PR leaves evidence — review comments, post-bot commits, CI signals, workpad state. Once a week, **`/prflow:retrospective-weekly`** reads the accumulated trail, finds failure patterns that recur, and proposes the smallest change that would prevent the next occurrence (a CLAUDE.md tweak, a skill extension, a missing doc, a new lint rule) for **human review**. You triage it, and it runs through the normal implement → review pipeline like any other change.
 
 ```text
 /prflow:retrospective-weekly
 ```
 
-Run it interactively from the repo root, ideally weekly; it requires a clean working tree, runs on the branch that is checked out, runs the full pipeline, and prints a status report with the issues to triage. Deterministic scripts handle all scanning, gating, and git/issue mechanics — the LLM is invoked **only** at the two genuine-judgment points (per-PR retrospective and per-pattern issue-spec drafting). The loop **proposes, it does not dispose**: it files one well-formed GitHub issue per actionable pattern and lets the normal implement → review pipeline execute it, rather than auto-editing the repo.
+Run it interactively from the repo root, ideally weekly; it requires a clean working tree, runs on the branch that is checked out, runs the full pipeline, and prints a status report with the issues to triage. Deterministic scripts handle the scanning, the filing limits and the git and issue writes — LLM subagents run **only** at the two genuine-judgment points (per-PR retrospective and per-pattern issue-spec drafting). The loop **proposes, it does not dispose**: it files well-formed GitHub issues, or comments on open ones about the same problem, and lets the normal implement → review pipeline execute them, rather than auto-editing the repo.
 
 See [PRFlow workflows](https://prflow.ai/docs/workflows) for the supported user-facing workflow guides.
 

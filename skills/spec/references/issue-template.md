@@ -102,8 +102,8 @@ in `Technical Context` instead (e.g. "builds on #M, merged").
 A recognized prerequisite that is still open stops implementation until it lands, so reserve hard
 declarations for actual prerequisites. The preflight also recognizes inbound declaration wording
 *outside* the `## Dependencies` section, so a merely advisory reference must avoid declaration
-phrasing — such as `depends on`, `blocked by`, `must merge after`, `follow-up to`, or a line
-starting with `After #N` — which is read as a real prerequisite wherever it appears.
+phrasing — such as `depends on`, `blocked by`, `build after`, `merge after`, `follow-up to`, or a line
+starting with `After #N` — which is read as a real prerequisite.
 
 ### Problem Statement
 Open with the current obstacle and the wanted change in concise, natural language. A user-story

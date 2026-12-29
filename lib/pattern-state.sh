@@ -25,7 +25,7 @@
 #                on the next edit, and the last row applies NO transition.)
 # `run` does migrate then reconcile (the SKILL's normal invocation).
 #
-# The v3 shape (issue #891 — the key is an OPAQUE filing key; the `category`
+# The shape (issue #891 — the key is an OPAQUE filing key; the `category`
 # field, not the key, names the fixed-vocabulary category the record belongs to):
 #   {
 #     "schema_version": 4,
@@ -64,6 +64,7 @@
 #   DEVFLOW_GH  override the gh binary (test stubbing). When unset/empty it is
 #               resolved (execution-verified) via lib/resolve-gh.sh.
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -134,11 +135,11 @@ _atomic_write() {  # $1 = dest path, $2 = source tmp holding new content
     return 0
 }
 
-# ── migrate: schema_version 1 → 2, in place ───────────────────────────────────
-# Idempotent: a v2 (or already-migrated) file is left byte-unchanged.
+# ── migrate: an older schema_version → 4, in place ───────────────────────────
+# Idempotent: a v4 file is left byte-unchanged.
 _migrate() {  # $1 = overrides path
     local ov="$1"
-    # Absent or empty file: MATERIALIZE the v2 stub at the real path.
+    # Absent or empty file: MATERIALIZE the stub at the real path.
     #
     # This is load-bearing, not convenience. The filing caps read this exact path
     # and fail closed by printing nothing when it is missing — which
@@ -161,13 +162,10 @@ _migrate() {  # $1 = overrides path
     fi
 
     local ver
-    ver="$("$DEVFLOW_JQ" -r '.schema_version // 1' "$ov" 2>/dev/null)" \
+    ver="$(devflow_jq -r '.schema_version // 1' "$ov" 2>/dev/null)" \
       || { echo "::error::pattern-state: ${ov} does not parse as JSON — migration aborted" >&2; return 1; }
-    # Dispatch over the STORED version (issue #891): a v3 file is already current
-    # (a second run over it changes no byte — the idempotency invariant); a v2 file
-    # runs the v3 category stamp alone; a v1 file runs the existing v1-to-v2
-    # conversion below and THEN the v3 stamp; any other/future version is left
-    # unchanged.
+    # Dispatch over the STORED version (issue #891): an older file runs every step
+    # above its version, in order; a v4 or any other version is left unchanged.
     case "$ver" in
         4) return 0 ;;
         3) _stamp_v4 "$ov" || return 1 ; return 0 ;;
@@ -184,7 +182,7 @@ _migrate() {  # $1 = overrides path
       || { echo "::error::pattern-state: could not create a temp file beside ${ov} during migration" >&2; return 1; }
     # Convert only loop-written dismissed entries into lifecycle records; keep
     # every hand-written entry verbatim in the v2 dismissed{} map.
-    if ! "$DEVFLOW_JQ" --arg writer "$_LOOP_WRITER" '
+    if ! devflow_jq --arg writer "$_LOOP_WRITER" '
         (.dismissed // {}) as $d
         | {
             schema_version: 2,
@@ -251,7 +249,7 @@ _stamp_v3() {  # $1 = overrides path (v2-shaped)
     # transform below is the load-bearing step, and a lost warning must not abort a
     # migration. (No apostrophes in these jq programs: they sit inside bash single
     # quotes.)
-    "$DEVFLOW_JQ" -r '
+    devflow_jq -r '
         (.patterns // {}) | to_entries[]
         | select((.value | type) == "object")
         | select(((( .value.category // "") | strings) // "") == "")
@@ -261,7 +259,7 @@ _stamp_v3() {  # $1 = overrides path (v2-shaped)
     local tmp
     tmp="$(mktemp "$(_dir_of "$ov")/.overrides-v3.XXXXXX")" \
       || { echo "::error::pattern-state: could not create a temp file beside ${ov} during the v3 stamp" >&2; return 1; }
-    if ! "$DEVFLOW_JQ" -L "$HERE" 'include "slugify";
+    if ! devflow_jq -L "$HERE" 'include "slugify";
         .schema_version = 3
         | .patterns = (
             (.patterns // {}) | to_entries
@@ -295,7 +293,7 @@ _stamp_v3() {  # $1 = overrides path (v2-shaped)
 _stamp_v4() {  # $1 = overrides path (v3-shaped)
     local ov="$1" legacy tmp
     legacy="$(devflow_legacy_record_repo)" || return 1
-    "$DEVFLOW_JQ" -r --arg legacy "$legacy" '
+    devflow_jq -r --arg legacy "$legacy" '
         (.patterns // {}) | to_entries[]
         | select((.value | type) == "object")
         | .key as $k
@@ -306,7 +304,7 @@ _stamp_v4() {  # $1 = overrides path (v3-shaped)
 
     tmp="$(mktemp "$(_dir_of "$ov")/.overrides-v4.XXXXXX")" \
       || { echo "::error::pattern-state: could not create a temp file beside ${ov} during the v4 stamp" >&2; return 1; }
-    if ! "$DEVFLOW_JQ" --arg legacy "$legacy" '
+    if ! devflow_jq --arg legacy "$legacy" '
         .schema_version = 4
         | .patterns = (
             (.patterns // {}) | to_entries
@@ -344,7 +342,7 @@ _reconcile() {  # $1 = overrides path, $2 = limit
     # this, `reconcile` on a v1 file read an empty `.patterns`, applied nothing,
     # and wrote back a document that was `schema_version: 1` PLUS an empty
     # `patterns{}` — a shape neither version defines. `_migrate` is idempotent
-    # (it returns immediately unless the file is v1), so `run`'s own call before
+    # (it returns immediately on a v4 file), so `run`'s own call before
     # this one makes the second a no-op rather than a second rewrite.
     _migrate "$ov" || return 1
 
@@ -355,7 +353,7 @@ _reconcile() {  # $1 = overrides path, $2 = limit
     # issue lives elsewhere. A non-zero gh exit OR a non-JSON body is a wholesale
     # failure: ::error:: + non-zero exit, no transition applied to any pattern.
     local entry_repos
-    entry_repos="$("$DEVFLOW_JQ" -r '
+    entry_repos="$(devflow_jq -r '
         [ (.patterns // {}) | to_entries[] | (.value.meta_issues // [])[]? | ((.repo // "") | strings) // ""
           | select(. != "") ] | unique | .[]' "$ov")" \
       || { echo "::error::pattern-state: could not enumerate the repositories named in ${ov} (jq exited non-zero) — no transition applied" >&2; return 1; }
@@ -371,13 +369,13 @@ _reconcile() {  # $1 = overrides path, $2 = limit
         prefetch_raw="$("$DEVFLOW_GH" issue list --repo "$one_repo" --label Retrospective --state all \
             --limit "$limit" --json number,state,stateReason,closedAt 2>/dev/null)" \
           || { echo "::error::pattern-state: the Retrospective prefetch failed for ${one_repo} (gh issue list exited non-zero)" >&2; return 1; }
-        if ! printf '%s' "$prefetch_raw" | "$DEVFLOW_JQ" -e 'type == "array"' >/dev/null 2>&1; then
+        if ! printf '%s' "$prefetch_raw" | devflow_jq -e 'type == "array"' >/dev/null 2>&1; then
             echo "::error::pattern-state: the Retrospective prefetch body for ${one_repo} did not parse as a JSON array" >&2
             return 1
         fi
         # The accumulator rides stdin ahead of the page: a native Windows jq.exe cannot
         # open a `<(…)` process-substitution path (#1050).
-        prefetch_map="$(printf '%s\n%s\n' "$prefetch_map" "$prefetch_raw" | "$DEVFLOW_JQ" -nc --arg repo "$one_repo" '
+        prefetch_map="$(printf '%s\n%s\n' "$prefetch_map" "$prefetch_raw" | devflow_jq -nc --arg repo "$one_repo" '
             input as $acc | input
             | reduce .[] as $r ($acc; . + {($repo + "#" + ($r.number|tostring)): {state: $r.state, stateReason: $r.stateReason, closedAt: $r.closedAt}})')" \
           || { echo "::error::pattern-state: could not build the prefetch map for ${one_repo} (jq exited non-zero) — no transition applied" >&2; return 1; }
@@ -390,7 +388,7 @@ _reconcile() {  # $1 = overrides path, $2 = limit
     # triple is appended to a jq object keyed by number; the final jq pass applies
     # the transitions and derives record states from that resolution map.
     local numbers
-    numbers="$("$DEVFLOW_JQ" -r '
+    numbers="$(devflow_jq -r '
         (.patterns // {}) | to_entries[] | .value.meta_issues // [] | .[]
         | select(.number != null)
         | (((.repo // "") | strings) // "") + "#" + (.number|tostring)' "$ov")" \
@@ -432,26 +430,26 @@ _reconcile() {  # $1 = overrides path, $2 = limit
             # An entry that names no repository is UNESTABLISHED, never bound to the
             # current repository: resolving it here would read a same-numbered issue
             # in the wrong repository and drive a real lifecycle transition from it.
-            resolved="$(printf '%s' "$resolved" | "$DEVFLOW_JQ" -c --arg n "$num" '. + {($n): {unresolved: true}}')" \
+            resolved="$(printf '%s' "$resolved" | devflow_jq -c --arg n "$num" '. + {($n): {unresolved: true}}')" \
               || { echo "::error::pattern-state: could not record meta-issue ${num} as unresolved (jq exited non-zero) — no transition applied" >&2; return 1; }
             continue
         fi
         local cover
-        cover="$(printf '%s' "$prefetch_map" | "$DEVFLOW_JQ" -c --arg n "$num" '.[$n] // empty')" \
+        cover="$(printf '%s' "$prefetch_map" | devflow_jq -c --arg n "$num" '.[$n] // empty')" \
           || { echo "::error::pattern-state: prefetch lookup for meta-issue ${num} failed (jq exited non-zero) — no transition applied" >&2; return 1; }
         if [ -z "$cover" ]; then
             # By-number fallback — bounded by the number of records.
             _fb_attempted=$(( _fb_attempted + 1 ))
             cover="$("$DEVFLOW_GH" issue view "$_key_num" --repo "$_key_repo" --json number,state,stateReason,closedAt 2>/dev/null \
-                     | "$DEVFLOW_JQ" -c '{state: .state, stateReason: .stateReason, closedAt: .closedAt}' 2>/dev/null || true)"
+                     | devflow_jq -c '{state: .state, stateReason: .stateReason, closedAt: .closedAt}' 2>/dev/null || true)"
             if [ -z "$cover" ] || [ "$cover" = "null" ]; then
                 _fb_failed=$(( _fb_failed + 1 ))
-                resolved="$(printf '%s' "$resolved" | "$DEVFLOW_JQ" -c --arg n "$num" '. + {($n): {unresolved: true}}')" \
+                resolved="$(printf '%s' "$resolved" | devflow_jq -c --arg n "$num" '. + {($n): {unresolved: true}}')" \
                   || { echo "::error::pattern-state: could not record meta-issue ${num} as unresolved (jq exited non-zero) — no transition applied" >&2; return 1; }
                 continue
             fi
         fi
-        resolved="$(printf '%s' "$resolved" | "$DEVFLOW_JQ" -c --arg n "$num" --argjson c "$cover" '. + {($n): $c}')" \
+        resolved="$(printf '%s' "$resolved" | devflow_jq -c --arg n "$num" --argjson c "$cover" '. + {($n): $c}')" \
           || { echo "::error::pattern-state: could not record the resolution of meta-issue ${num} (jq exited non-zero) — no transition applied" >&2; return 1; }
     done <<< "$numbers"
 
@@ -478,7 +476,7 @@ _reconcile() {  # $1 = overrides path, $2 = limit
     # Apply transitions + derive record states in one jq pass. Warnings for
     # no-url / unresolved / unrecognized-stateReason records are emitted to stderr
     # from a parallel jq pass so the transformed body stays on stdout only.
-    printf '%s' "$resolved" | "$DEVFLOW_JQ" -r --slurpfile ov "$ov" '
+    printf '%s' "$resolved" | devflow_jq -r --slurpfile ov "$ov" '
         . as $res
         | ($ov[0].patterns // {}) | to_entries[]
         | .key as $slug | .value as $rec
@@ -505,7 +503,7 @@ _reconcile() {  # $1 = overrides path, $2 = limit
     local tmp
     tmp="$(mktemp "$(_dir_of "$ov")/.overrides-rec.XXXXXX")" \
       || { echo "::error::pattern-state: could not create a temp file beside ${ov} during reconcile" >&2; return 1; }
-    if ! printf '%s' "$resolved" | "$DEVFLOW_JQ" --slurpfile ov "$ov" '
+    if ! printf '%s' "$resolved" | devflow_jq --slurpfile ov "$ov" '
         # Refuse to transform a document that did not load. On an empty slurp
         # `$ov[0]` is null, and `null | .patterns = (…)` is LEGAL jq: it
         # constructs `{"patterns":{}}` and exits 0. That stub would flow into

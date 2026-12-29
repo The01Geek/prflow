@@ -108,8 +108,11 @@ whole files.
 5. **Evidence sources.** Under a `## Evidence sources` heading, list each source outside the
    tracked tree that would show a fact the request rests on: a running system whose state or output
    that fact is about (for example what stored data holds, what a running service or dev server
-   returns), never the tracked code's own tests or build. Write `none`
-   when there is no such source. Give each exactly one of these statuses:
+   returns), never the tracked code's own tests or build, a GitHub record (for example an issue, a
+   pull request with its commits and timeline, or an Actions run and its log) or a git ref. Name
+   such a record or ref in the map entry of each ground that needs it, for that ground to read;
+   when unclear whether a source is one, list it.
+   Write `none` when there is no such source. Give each exactly one of these statuses:
    - `available`, with the command whose run shows it reachable;
    - `unavailable — <what the check showed, or why the named check was not run>`, with the
      command when one is named;

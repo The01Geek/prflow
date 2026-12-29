@@ -50,10 +50,10 @@ Subcommands (the wrapper drives setup-prepare and setup-emit as a pair):
                    open, and `copied_changed` holds the `total` and the first
                    COPIED_CHANGED_CAP `files` the change touches that the head folder stores.
                    `--source-view` `live` uses live mode or stops (step `source-view`) on a
-                   condition `_live_plan` refuses; `config` takes the mode from
+                   condition `_live_plan` refuses; `config`, the default, takes the mode from
                    `prflow_review.source_view` in the base commit's `.prflow/config.json`
                    (`_choose_source_view` owns its copy-mode warnings and the record's
-                   `notice`); `copy`, or no argument, reads no config value and checks nothing.
+                   `notice`); `copy` reads no mode setting and checks no condition.
                    `dependency_sources` lists, as absolute real paths in pattern order, the
                    existing directories the base commit's `.prflow/config.json` names under
                    `prflow_review.dependency_sources` (the comma-separated parts
@@ -2497,9 +2497,9 @@ def _config_source_view(base, root):
 
 def _choose_source_view(asked, root, base, head, warnings):
     """(`live` or `copy`, the record's notice or None, the _LivePlan or None). A failed condition
-    stops a `live` argument; under `config` it, an unusable config and a value other than `live`
-    and `copy` each give copy mode with a warning, and a notice when the value is a string and the
-    run is not on GitHub Actions."""
+    stops a `live` argument; under `config` it, an unusable config and a non-null value other
+    than `live` and `copy` each give copy mode with a warning, and a notice when the value is a
+    string and the run is not on GitHub Actions."""
     value, why = _config_source_view(base, root) if asked == 'config' else (asked, None)
     if why is None:
         if value in (None, 'copy'):
@@ -2800,7 +2800,7 @@ def build_parser():
     prep.add_argument('--pr', default='')
     prep.add_argument('--slug', default='')
     prep.add_argument('--issue', default='')
-    prep.add_argument('--source-view', choices=SOURCE_VIEW_ARGS)
+    prep.add_argument('--source-view', choices=SOURCE_VIEW_ARGS, default='config')
     prep.set_defaults(func=cmd_setup_prepare)
     emit = sub.add_parser('setup-emit')
     emit.add_argument('--record', required=True)

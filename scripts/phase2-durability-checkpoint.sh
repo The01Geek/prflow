@@ -58,17 +58,19 @@
 #     checkpoint push fails loudly until an operator repairs that branch history.
 #   - No empty commit (AC3/AC8). When nothing is staged after filtering — a
 #     boundary reached with no new work, or every named path excluded by the
-#     guard — the helper makes NO commit. It exits 0 ONLY after reconfirming the
-#     branch tip is on the remote (HEAD == @{u}); a tip that never landed reports
-#     not-durable (exit 3) instead. That makes "exit 0 means the work so far is
-#     durable" unconditionally true rather than true only by induction over
-#     correct prior calls.
+#     guard — the helper makes NO commit and pushes nothing. It exits 0 ONLY after
+#     `_tip_is_on_remote`, which states that check's limits, confirms the branch tip; a
+#     tip it cannot confirm reports not-durable (exit 3) instead.
+#   - Push destination (issue #3563). A named branch with no `branch.<name>.merge` in
+#     git's config is pushed to origin's branch of the same name with `-u`, so a push
+#     that lands also records the upstream when git can write its config. Its landing ref is
+#     `refs/remotes/origin/<name>`, and a no-op boundary asks instead whether any
+#     remote-tracking branch of origin contains HEAD. Every other state takes a bare
+#     `git push`, with `@{u}` as the landing ref of both checks.
 #   - Landing verification (AC7). After pushing, the helper treats the push as
-#     landed ONLY when `git rev-parse HEAD` equals `git rev-parse @{u}`. A rejected
+#     landed ONLY when HEAD equals the landing ref. A rejected
 #     non-fast-forward leaves the two unequal and is reported as a failure to land
-#     (exit 3). Push output such as `Everything up-to-date` is not itself decisive:
-#     it takes exit 3 only when the comparison still shows that the checkpoint commit
-#     did not reach the tracked branch.
+#     (exit 3). Push output such as `Everything up-to-date` is not itself decisive.
 #   - History is never rewritten: no amend, no rebase, no force-push (AC5). Proof
 #     content stays out of history by ORDERING — the Phase 2 prose invokes this
 #     helper only after §2.1.5 proof edits are reverted, and explicit scoping
@@ -87,16 +89,14 @@
 #     path that is not a directory fails closed (exit 4).
 #
 # Exit codes:
-#   0  committed+pushed+landed, OR a clean no-op whose branch tip is already on the
-#      remote (in both cases: the work up to this boundary is durable)
+#   0  committed+pushed+landed, OR a clean no-op whose branch tip passes the check above
 #   2  usage error (missing message, no pathspec, or a forbidden non-path token —
 #      the refused class is `_is_whole_tree_arg`'s, which is broader than the
 #      stage-all spellings alone: option-shaped tokens and git magic pathspecs too),
 #      or any file or symlink remains under `.prflow/tmp/in-place/`, whatever the
 #      checkpoint names
-#   3  the work up to this boundary is not on the remote — a push that did not land,
-#      or a no-op boundary whose branch tip is not at @{u} (either case including
-#      no upstream configured)
+#   3  the work up to this boundary is not confirmed on the remote — a push that did
+#      not land, or a no-op boundary whose branch tip fails the check above
 #   4  a named staged submodule update conflicts with its checkout, a named deletion
 #      or paired source has a replacement, a git operation failed (including
 #      the staged-name and rename reads, which require HEAD), or the in-place guard could not
@@ -312,6 +312,21 @@ if [ "$ip_copies" -ne 0 ]; then
   exit 2
 fi
 
+# Decide from config, never from whether `@{u}` resolves: a recorded upstream whose tracking
+# ref was pruned does not resolve, yet the bare push handles it. Never read the name with
+# `git symbolic-ref --short`: it prints `heads/<name>` when a tag shares the name, and the
+# push would create that branch. Only exit 1 means no upstream is recorded: any other failure
+# is an unread config, which keeps the bare push.
+BRANCH="$(git branch --show-current)"
+git config --get "branch.$BRANCH.merge" >/dev/null
+if [ "$?" -eq 1 ] && [ -n "$BRANCH" ]; then
+  PUSH=(git push -u origin "HEAD:refs/heads/$BRANCH")
+  LANDED_REF="refs/remotes/origin/$BRANCH"
+else
+  PUSH=(git push)
+  LANDED_REF='@{u}'
+fi
+
 # A no-op boundary still owes the caller the durability claim its exit 0 makes. The
 # caller acts only on a NON-ZERO exit, so an exit 0 has to mean "the work up to this
 # boundary is on the remote" — not merely "I made no commit just now". Without this the
@@ -321,22 +336,27 @@ fi
 # remote, 3 when it is not — the same not-landed code the post-push verification uses,
 # so the caller's "act on a non-zero exit" rule needs no new arm.
 #
-# TWO DISCLOSED LIMITS on the strength of that exit-0 claim. It is a claim about the
-# LOCAL remote-tracking ref, not a live remote read:
-#   1. `@{u}` is stale by construction — nothing here fetches. If the remote branch is
+# TWO DISCLOSED LIMITS on the strength of that exit-0 claim. It is a claim about LOCAL
+# refs (a recorded upstream can itself be a local branch), not a live remote read:
+#   1. Those refs are stale by construction — nothing here fetches. If the remote branch is
 #      deleted or rewound after a successful push, this reports the tip durable when it
 #      is not. Closing that would cost a `git fetch`/`git ls-remote` at every boundary.
 #   2. A path excluded by the workflow-edit guard above is deliberately NOT committed,
 #      so exit 0 means "everything STAGEABLE up to this boundary is on the remote" — a
 #      guard-excluded path's own content is withheld by design and is not covered.
-# So read exit 0 as a claim over the stageable set against the local tracking ref, not
+# So read exit 0 as a claim over the stageable set against those local refs, not
 # as an unconditional durability proof over every named path.
 _tip_is_on_remote() {  # <no-op description, for the breadcrumb>
   local local_head upstream
+  if [ "$LANDED_REF" != '@{u}' ]; then
+    [ -n "$(git for-each-ref --count=1 --contains HEAD refs/remotes/origin)" ] && return 0
+    _bc "$1, but no remote-tracking branch of origin was found to contain HEAD — earlier work is not confirmed on the remote; treating as NOT durable."
+    return 3
+  fi
   local_head="$(git rev-parse HEAD 2>/dev/null)"
-  upstream="$(git rev-parse '@{u}' 2>/dev/null)"
+  upstream="$(git rev-parse --verify --quiet '@{u}' 2>/dev/null)"
   if [ -z "$upstream" ]; then
-    _bc "$1, but no upstream is configured for the current branch — cannot confirm the work so far is on the remote; treating as NOT durable."
+    _bc "$1, but @{u} does not resolve — cannot confirm the work so far is on the remote; treating as NOT durable."
     return 3
   fi
   if [ "$local_head" != "$upstream" ]; then
@@ -349,7 +369,7 @@ _tip_is_on_remote() {  # <no-op description, for the breadcrumb>
 if [ "${#KEEP[@]}" -eq 0 ]; then
   _report_residue
   _tip_is_on_remote "nothing to checkpoint (no stageable paths after the workflow-edit guard); no commit made" || exit 3
-  _bc "nothing to checkpoint (no stageable paths after the workflow-edit guard); no commit made, branch tip already on the remote"
+  _bc "nothing to checkpoint (no stageable paths after the workflow-edit guard); no commit made"
   exit 0
 fi
 
@@ -408,7 +428,7 @@ done < <(_git_list diff-index --cached --name-only -z --ignore-submodules=none H
 if [ "${#NAMED_DESTS[@]}" -eq 0 ]; then
   _report_residue
   _tip_is_on_remote "no staged changes at this boundary; no commit made (no empty commit)" || exit 3
-  _bc "no staged changes at this boundary; no commit made (no empty commit), branch tip already on the remote"
+  _bc "no staged changes at this boundary; no commit made (no empty commit)"
   exit 0
 fi
 
@@ -461,24 +481,25 @@ _correct_index
 # deletion the caller did not name, or a guard-excluded rename source.
 _report_residue
 
-# Push, then verify the push actually landed. The push exit and output feed the
-# breadcrumb; the HEAD==@{u} comparison is the authoritative landing decision.
-PUSH_OUT="$(git push 2>&1)"
+# Push, then verify the push actually landed: comparing HEAD with LANDED_REF is the
+# authoritative landing decision. Print the push output only when either fails: it carries
+# whatever a repository's pre-push hook prints.
+PUSH_OUT="$("${PUSH[@]}" 2>&1)"
 PUSH_RC=$?
-if [ "$PUSH_RC" -ne 0 ]; then
-  _bc "git push returned non-zero: ${PUSH_OUT}"
-fi
 
 LOCAL_HEAD="$(git rev-parse HEAD 2>/dev/null)"
-UPSTREAM="$(git rev-parse '@{u}' 2>/dev/null)"
-if [ -z "$UPSTREAM" ]; then
-  _bc "no upstream configured for the current branch; cannot confirm the checkpoint landed — treating as NOT landed. (${PUSH_OUT})"
+LANDED="$(git rev-parse --verify --quiet "$LANDED_REF" 2>/dev/null)"
+if [ "$PUSH_RC" -ne 0 ] || [ "$LOCAL_HEAD" != "$LANDED" ]; then
+  _bc "git push exited $PUSH_RC: ${PUSH_OUT}"
+fi
+if [ -z "$LANDED" ]; then
+  _bc "$LANDED_REF does not resolve; cannot confirm the checkpoint landed — treating as NOT landed."
   exit 3
 fi
-if [ "$LOCAL_HEAD" != "$UPSTREAM" ]; then
-  _bc "checkpoint did NOT land: HEAD ($LOCAL_HEAD) != @{u} ($UPSTREAM). Push output: ${PUSH_OUT}"
+if [ "$LOCAL_HEAD" != "$LANDED" ]; then
+  _bc "checkpoint did NOT land: HEAD ($LOCAL_HEAD) != $LANDED_REF ($LANDED)."
   exit 3
 fi
 
-_bc "checkpoint landed: $LOCAL_HEAD pushed to @{u}"
+_bc "checkpoint landed: $LOCAL_HEAD pushed to $LANDED_REF"
 exit 0

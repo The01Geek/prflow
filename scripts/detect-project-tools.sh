@@ -44,6 +44,7 @@
 #
 # Exit codes: always 0 (best-effort). Non-fatal conditions log and skip.
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # State-directory resolution. Guarded source (the lib/resolve-jq.sh discipline): a
 # partially-copied deployment degrades to .prflow/ with a breadcrumb instead of
@@ -89,7 +90,7 @@ SCAN_ROOT="${2:-}"
 CONFIG="$(prflow_state_dir "$TARGET_ROOT")/config.json"
 
 # Best-effort guards — never abort the surrounding scaffold.
-if ! "$DEVFLOW_JQ" --version >/dev/null 2>&1; then
+if ! devflow_jq --version >/dev/null 2>&1; then
   log "no usable jq (missing or not executable); skipping language auto-detection (install jq, or set DEVFLOW_JQ to a working jq/jq.exe, to enable it)."
   exit 0
 fi
@@ -132,16 +133,16 @@ while IFS= read -r key; do
   while IFS= read -r marker; do
     [ -n "$marker" ] || continue
     if marker_present "$marker"; then matched=true; break; fi
-  done < <("$DEVFLOW_JQ" -r --arg k "$key" '.presets[$k].markers[]?' "$PRESETS" | tr -d '\r')
+  done < <(devflow_jq -r --arg k "$key" '.presets[$k].markers[]?' "$PRESETS" | tr -d '\r')
   $matched && ACTIVE+=("$key")
-done < <("$DEVFLOW_JQ" -r '.presets | keys[]' "$PRESETS" | tr -d '\r')
+done < <(devflow_jq -r '.presets | keys[]' "$PRESETS" | tr -d '\r')
 
 if [ "${#ACTIVE[@]}" -eq 0 ]; then
   log "no known language markers detected; config.json left unchanged."
   exit 0
 fi
 
-ACTIVE_JSON=$(printf '%s\n' "${ACTIVE[@]}" | "$DEVFLOW_JQ" -R . | "$DEVFLOW_JQ" -s .)
+ACTIVE_JSON=$(printf '%s\n' "${ACTIVE[@]}" | devflow_jq -R . | devflow_jq -s .)
 
 # --- 2. Resolve pre-build install lines from the present lockfiles ----------
 # Node and PHP need an explicit pre-build install line (npm/pnpm/yarn populate
@@ -203,12 +204,12 @@ if printf '%s\n' "${ACTIVE[@]}" | grep -qx node; then
   else
     NODE_INSTALL="$NODE_CMD"
   fi
-  EXTRA_INSTALL_JSON=$("$DEVFLOW_JQ" -n --arg c "$NODE_INSTALL" '[$c]')
+  EXTRA_INSTALL_JSON=$(devflow_jq -n --arg c "$NODE_INSTALL" '[$c]')
 fi
 # composer install populates vendor/ so phpunit/phpstan/php-cs-fixer can run.
 if printf '%s\n' "${ACTIVE[@]}" | grep -qx php && [ -f "$SCAN_ROOT/composer.json" ]; then
   EXTRA_INSTALL_JSON=$(printf '%s' "$EXTRA_INSTALL_JSON" \
-    | "$DEVFLOW_JQ" -c '. + ["composer install --no-interaction --prefer-dist --no-progress"]')
+    | devflow_jq -c '. + ["composer install --no-interaction --prefer-dist --no-progress"]')
 fi
 
 # --- 3. Merge into config.json (ordered union) ------------------------------
@@ -221,7 +222,7 @@ trap 'rm -f "$TMP"' EXIT
 
 # Captured, not redirected: any raw CR in jq's JSON is a native Windows jq.exe's line
 # ending, dropped so the rewritten config stays LF-only.
-MERGED_CFG="$("$DEVFLOW_JQ" -n \
+MERGED_CFG="$(devflow_jq -n \
   --slurpfile cfg "$CONFIG" \
   --slurpfile pre "$PRESETS" \
   --argjson keys "$ACTIVE_JSON" \
@@ -260,7 +261,7 @@ printf '%s\n' "${MERGED_CFG//$'\r'/}" > "$TMP"
 # short-circuits, so the object checks gate the indexing checks: a non-object
 # managed key fails fast instead of erroring on the `.key.subkey` access.
 config_shape_ok() {
-  "$DEVFLOW_JQ" -e '
+  devflow_jq -e '
     def str_array: type == "array" and all(.[]; type == "string");
     (.prflow            // {} | type == "object")
     and (.prflow_implement // {} | type == "object")
@@ -276,8 +277,8 @@ config_shape_ok() {
 # Only rewrite when the merge actually changed something (keeps re-runs quiet
 # and avoids touching the file's mtime for no reason) AND the merged result
 # still has the expected shape (so a drifted upgrade keeps the old config).
-if "$DEVFLOW_JQ" --sort-keys . "$CONFIG" >/dev/null 2>&1 && ! diff -q \
-     <("$DEVFLOW_JQ" --sort-keys . "$CONFIG") <("$DEVFLOW_JQ" --sort-keys . "$TMP") >/dev/null 2>&1; then
+if devflow_jq --sort-keys . "$CONFIG" >/dev/null 2>&1 && ! diff -q \
+     <(devflow_jq --sort-keys . "$CONFIG") <(devflow_jq --sort-keys . "$TMP") >/dev/null 2>&1; then
   if config_shape_ok "$TMP"; then
     mv "$TMP" "$CONFIG"
     trap - EXIT

@@ -7,11 +7,10 @@
 # files that shape under the bare category key and derives its own cap verdict — so
 # this is not the sole cap decision in the run, only the sole one for a findings
 # array. Sourced into the retrospective orchestrator's shell; it
-# resolves a finding's `existing_issue` to a lifecycle record or composes its
-# filing key, legality-checks the key, ranks tight
-# clusters ahead of grab-bags (descending evidence-PR count), truncates to the top
-# three, and asks the SHIPPED `devflow_filing_cap_verdict` (lib/filing-decisions.sh)
-# for every cap decision rather than re-implementing one.
+# ranks tight clusters ahead of grab-bags (descending evidence-PR count), truncates to
+# the top three, checks each kept finding's `existing_issue` on GitHub, resolves and
+# legality-checks its filing key, and asks the SHIPPED `devflow_filing_cap_verdict`
+# (lib/filing-decisions.sh) for every cap decision rather than re-implementing one.
 #
 # Defines: devflow_projection_eligible_findings, devflow_select_findings
 #
@@ -25,21 +24,22 @@
 #   - On stdout it prints a JSON array of the findings to file, each shaped
 #     {key, subslug, title, body, evidence_prs, rationale, category, existing_issue?},
 #     in the order they should be filed (descending evidence-PR count); a finding
-#     whose existing_issue resolved to a record keeps that number and carries the
-#     record's stored category, any other takes --category.
-#     Report/breadcrumb lines (dropped-illegal, truncated, withheld-by-cap,
-#     ignored existing_issue) go to stderr with a
-#     `select-findings:` prefix the orchestrator relays. The `empty` (a Stage B
+#     keeps its existing_issue only when GitHub reports it as an open issue of the
+#     run's repository, and carries the category of the one lifecycle record holding
+#     it as a `filed` entry; without such a record it takes --category.
+#     Report/breadcrumb lines go to stderr. The `empty` (a Stage B
 #     result whose `findings` array has zero elements) and `malformed` (neither a
 #     `findings` array nor a legacy `{title, body}` pair) report kinds are NOT
 #     emitted by this helper — this function is never reached on either shape, since
 #     the caller (Step 8c) branches on the overall result shape before calling in;
 #     those two report lines are Step 8c's own.
-#   - Prints NOTHING on stdout and RETURNS non-zero when lib/filing-decisions.sh
-#     cannot be sourced (a missing cap owner withholds rather than files uncapped),
-#     and when the overrides file is absent/unreadable/unmigrated (an unreadable
-#     record set is not "no existing record" — treating it as such would open a
-#     duplicate issue per run).
+#   - Prints NOTHING on stdout and RETURNS non-zero when a fault stops the selection,
+#     for example when lib/filing-decisions.sh cannot be sourced (a missing cap owner
+#     withholds rather than files uncapped) or when the overrides file is
+#     absent/unreadable/unmigrated (an unreadable record set is not "no existing
+#     record" — treating it as such would open a duplicate issue per run).
+
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the sourced sibling resolver (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -56,7 +56,7 @@ _SF_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 devflow_projection_eligible_findings() {
     local findings_file="${1:-}" dropped_file="${2:-}" _out="[]" _dropped="[]" _f _subslug
     if [ -z "$findings_file" ] || [ ! -r "$findings_file" ] || \
-       ! "$DEVFLOW_JQ" -e 'type == "array"' "$findings_file" >/dev/null 2>&1; then
+       ! devflow_jq -e 'type == "array"' "$findings_file" >/dev/null 2>&1; then
         echo "::error::select-findings: projection input is absent, unreadable, or not an array — withholding every finding" >&2
         return 1
     fi
@@ -65,14 +65,14 @@ devflow_projection_eligible_findings() {
         return 1
     fi
     while IFS= read -r _f; do
-        if "$DEVFLOW_JQ" -e -f "$_SF_HERE/projection-gate.jq" <<<"$_f" >/dev/null 2>&1; then
-            _out="$("$DEVFLOW_JQ" -c --argjson f "$_f" '. + [$f]' <<<"$_out")"
+        if devflow_jq -e -f "$_SF_HERE/projection-gate.jq" <<<"$_f" >/dev/null 2>&1; then
+            _out="$(devflow_jq -c --argjson f "$_f" '. + [$f]' <<<"$_out")"
         else
-            _subslug="$("$DEVFLOW_JQ" -r '.subslug // "(missing)"' <<<"$_f" 2>/dev/null || echo '(unreadable)')"
+            _subslug="$(devflow_jq -r '.subslug // "(missing)"' <<<"$_f" 2>/dev/null || echo '(unreadable)')"
             echo "select-findings: finding '${_subslug}' omitted because its projection disposition is unusable (requires represented plus zero unmatched Desired Behavior statements)" >&2
-            _dropped="$("$DEVFLOW_JQ" -c --arg subslug "$_subslug" '. + [{subslug:$subslug,reason:"projection-unusable"}]' <<<"$_dropped")"
+            _dropped="$(devflow_jq -c --arg subslug "$_subslug" '. + [{subslug:$subslug,reason:"projection-unusable"}]' <<<"$_dropped")"
         fi
-    done < <("$DEVFLOW_JQ" -c '.[]' "$findings_file")
+    done < <(devflow_jq -c '.[]' "$findings_file")
     [ -z "$dropped_file" ] || printf '%s' "$_dropped" > "$dropped_file" || return 1
     printf '%s\n' "$_out"
 }
@@ -92,30 +92,55 @@ if ! . "$_SF_HERE/filing-decisions.sh" 2>/dev/null; then
     return 0 2>/dev/null || true
 fi
 
-# The run's repository, resolved only for a positive-integer existing_issue.
-_sf_run_repo() {
-    # shellcheck source=repo-identity.sh
-    . "$_SF_HERE/repo-identity.sh" 2>/dev/null || return 1
-    devflow_resolve_repo
+# _sf_issue_state <number> <repo> — print `open` when <number> is an open issue of
+# <repo>, else why it is not one; when neither can be established, print the cause and
+# return 1. Reads DEVFLOW_GH, which repo-identity.sh sets.
+_sf_issue_state() {
+    local _view _s
+    if _view="$("$DEVFLOW_GH" issue view "$1" --repo "$2" --json url,state 2>&1)"; then
+        # `gh issue view` also answers for a pull request or an issue of another
+        # repository, so the URL is checked first. The answer is one line; gh can
+        # add stderr lines on success (GH_DEBUG does), so the others are skipped.
+        _s="$(devflow_jq -Rnr --arg n "$1" --arg repo "$2" '
+            first(inputs | fromjson? | objects | select(.url and .state))
+            | if (.url | ascii_downcase | endswith("/\($repo | ascii_downcase)/issues/\($n)") | not)
+              then "not an issue of \($repo)"
+              else (.state | ascii_downcase) end' <<<"$_view" 2>/dev/null)" && [ -n "$_s" ] \
+          || { printf '%s' "GitHub's answer could not be read: ${_view//$'\n'/ }"; return 1; }
+        printf '%s' "$_s"; return 0
+    fi
+    case "$_view" in
+        *"Could not resolve to an "[Ii]"ssue"*"with the number of"*) printf '%s' "no such issue in $2" ;;
+        '') printf 'gh failed without output'; return 1 ;;
+        *) printf '%s' "${_view//$'\n'/ }"; return 1 ;;
+    esac
+}
+
+# _sf_drop <finding> <reason> — name a dropped finding on stderr and in the caller's
+# _dropped rows, which reach the run report. Runs only inside devflow_select_findings.
+_sf_drop() {
+    echo "select-findings: dropped finding '$1' (category '${category}') — $2" >&2
+    _dropped="$(devflow_jq -c --arg s "$1" --arg r "dropped because $2" '. + [{subslug:$s,reason:$r}]' <<<"$_dropped")"
 }
 
 # devflow_select_findings
 #   --category <cat>            attribution category (slug grammar) for these findings
 #   --findings-file <path>      JSON file: the Stage B result's `findings` array
-#   --overrides <path>          overrides.json (existing_issue lookup + cap comparands)
+#   --overrides <path>          overrides.json (lifecycle records + cap comparands)
 #   --status <status>           the pattern's lifecycle status (regressed bypass)
-#   --filed-this-run <n>        issues filed so far this run (across all patterns)
+#   --filed-this-run <n>        findings posted so far this run (across all patterns)
 #   --max-per-run <n>           .prflow_retrospective.max_issues_per_run
 #   --max-per-cat <n>           .prflow_retrospective.max_open_per_category
 #   --max-open <n>              .prflow_retrospective.max_open_issues
 #   --withheld-file <path>      optional: JSON array of {tag, cap}, one per cap withhold
-#   --dropped-file <path>       optional: JSON array carrying one
+#   --dropped-file <path>       optional: JSON array for the run report: one
 #                               {category, total, kept, dropped} object when the
-#                               top-three truncation dropped findings, else empty
+#                               top-three truncation dropped findings, and one
+#                               {subslug, reason} per finding otherwise dropped, or
+#                               withheld on a failed existing_issue lookup
 #
 # Emits the to-file findings array on stdout; report lines on stderr. Returns 0 on a
-# clean selection (including an empty result), non-zero only on a withhold-everything
-# condition (unreadable/unmigrated overrides, unusable operands).
+# clean selection (including an empty result), non-zero when a fault stops it.
 devflow_select_findings() {
     local category="" findings_file="" overrides="" status="" \
           filed_this_run="" max_per_run="" max_per_cat="" max_open="" withheld_file="" \
@@ -135,12 +160,7 @@ devflow_select_findings() {
             # the run report's "withheld by a filing cap" section (issue #788's
             # disclosure guarantee), not only in this helper's stderr breadcrumbs.
             --withheld-file)  withheld_file="$2";  shift 2 ;;
-            # Optional: a path this call writes a JSON array to, holding one
-            # {category, total, kept, dropped} object when the top-three truncation
-            # dropped findings (else an empty array). The truncation notice is
-            # otherwise stderr-only, and the orchestrator captures stdout — so
-            # without this channel the "N dropped" count can never reach the run
-            # report, leaving the >3-findings disclosure undischarged.
+            # Its rows are otherwise stderr-only, which never reaches the run report.
             --dropped-file)   dropped_file="$2";   shift 2 ;;
             *) echo "::error::select-findings: unknown argument '$1'" >&2; return 2 ;;
         esac
@@ -168,15 +188,14 @@ devflow_select_findings() {
     fi
 
     # ── Overrides gate: absent/unreadable/unmigrated → withhold, coin no key ─────
-    # An unreadable record set is NOT "no existing record"; treating it as such would
-    # skip the existing_issue lookup and open a duplicate issue. `// 1` mirrors the
-    # migrator's own read so an absent version reads as v1 (a refused version).
+    # `// 1` mirrors the migrator's own read so an absent version reads as v1 (a refused
+    # version).
     if [ ! -f "$overrides" ] || [ ! -r "$overrides" ] || [ ! -s "$overrides" ]; then
         echo "::error::select-findings: overrides file '${overrides}' is absent, unreadable, or empty — withholding every finding for this pattern (an unreadable record set is not 'no existing record')" >&2
         return 1
     fi
     local _ov_schema
-    _ov_schema="$("$DEVFLOW_JQ" -r '.schema_version // 1' "$overrides" 2>/dev/null)" || _ov_schema=""
+    _ov_schema="$(devflow_jq -r '.schema_version // 1' "$overrides" 2>/dev/null)" || _ov_schema=""
     if [ "$_ov_schema" != "4" ]; then
         echo "::error::select-findings: overrides file '${overrides}' reports schema_version '${_ov_schema:-unreadable}', not 4 (the version the lifecycle writer refuses to stamp) — withholding every finding for this pattern" >&2
         return 1
@@ -188,27 +207,23 @@ devflow_select_findings() {
     # value (non-array) yields an empty ranked list here — the caller decides the
     # malformed-vs-empty distinction before calling us (it passes an array).
     local _ranked _n_total _n_kept
-    _ranked="$("$DEVFLOW_JQ" -c '
+    _ranked="$(devflow_jq -c '
         (. // []) | (arrays // [])
         | [ .[] | (objects // empty) ]
         | sort_by( -( (.evidence_prs | arrays // []) | length ) )' "$findings_file" 2>/dev/null)" \
       || { echo "::error::select-findings: could not read the findings array from '${findings_file}' (jq exited non-zero) — withholding every finding for this pattern" >&2; return 1; }
-    _n_total="$("$DEVFLOW_JQ" 'length' <<<"$_ranked" 2>/dev/null)" || _n_total=0
+    _n_total="$(devflow_jq 'length' <<<"$_ranked" 2>/dev/null)" || _n_total=0
     local _dropped="[]"
     if [ "${_n_total:-0}" -gt 3 ]; then
         echo "select-findings: pattern category '${category}' returned ${_n_total} findings — keeping the top 3 by evidence-PR count and dropping $(( _n_total - 3 ))" >&2
         # Publish the drop to the structured channel too — stderr alone never reaches
         # the run report (the orchestrator captures stdout).
-        _dropped="$("$DEVFLOW_JQ" -nc --arg cat "$category" \
+        _dropped="$(devflow_jq -nc --arg cat "$category" \
             --argjson total "$_n_total" --argjson dropped "$(( _n_total - 3 ))" \
             '[{category:$cat, total:$total, kept:3, dropped:$dropped}]')"
-        _ranked="$("$DEVFLOW_JQ" -c '.[0:3]' <<<"$_ranked")"
+        _ranked="$(devflow_jq -c '.[0:3]' <<<"$_ranked")"
     fi
-    if [ -n "$dropped_file" ]; then
-        printf '%s' "$_dropped" > "$dropped_file" 2>/dev/null \
-          || echo "::warning::select-findings: could not write the dropped-findings file '${dropped_file}' — the truncation count for '${category}' will be absent from the report (it is still named on stderr)" >&2
-    fi
-    _n_kept="$("$DEVFLOW_JQ" 'length' <<<"$_ranked" 2>/dev/null)" || _n_kept=0
+    _n_kept="$(devflow_jq 'length' <<<"$_ranked" 2>/dev/null)" || _n_kept=0
 
     # ── Per-category comparand (issue #891): summed across every record whose stored
     # `category` equals this category, so the cap bounds a whole category rather than
@@ -230,20 +245,25 @@ devflow_select_findings() {
     esac
 
     # ── Walk the ranked findings, resolving/composing/legality-checking each key and
-    # asking the cap owner per finding. `_filed_here` is the running count of issues
-    # THIS call has decided to file, so the per-run / per-category / open-total
-    # comparands grow as findings are accepted (matching what Step 8c will do).
+    # asking the cap owner per finding. `_filed_here` is the running count of findings
+    # THIS call has accepted, so the per-run / per-category / open-total
+    # comparands grow as findings are accepted.
     local _out="[]" _withheld="[]" _filed_here=0 i=0 _sf_repo=""
+    # shellcheck source=repo-identity.sh
+    if [ "$_n_kept" -gt 0 ] && ! { . "$_SF_HERE/repo-identity.sh" 2>/dev/null && _sf_repo="$(devflow_resolve_repo)"; }; then
+        echo "::error::select-findings: the run's repository could not be resolved — withholding every finding for this pattern rather than filing a possible duplicate" >&2
+        return 1
+    fi
     while [ "$i" -lt "$_n_kept" ]; do
         local _f _subslug _title _body _rationale _evidence
-        _f="$("$DEVFLOW_JQ" -c ".[$i]" <<<"$_ranked")"
-        _subslug="$("$DEVFLOW_JQ" -r '.subslug // "" | if type=="string" then . else "" end' <<<"$_f" 2>/dev/null)" || _subslug=""
+        _f="$(devflow_jq -c ".[$i]" <<<"$_ranked")"
+        _subslug="$(devflow_jq -r '.subslug // "" | if type=="string" then . else "" end' <<<"$_f" 2>/dev/null)" || _subslug=""
 
         # Drop a finding whose subslug is absent/empty — a legacy title/body result
         # (absent subslug) is handled by the CALLER, which passes it as a bare
         # category filing; a findings-array element with no subslug is a real drop.
         if [ -z "$_subslug" ]; then
-            echo "select-findings: dropped a finding of category '${category}' with an absent or empty subslug (title: $("$DEVFLOW_JQ" -r '.title // "(none)"' <<<"$_f" 2>/dev/null))" >&2
+            _sf_drop "(title: $(devflow_jq -r '.title // "(none)"' <<<"$_f" 2>/dev/null))" "it has an absent or empty subslug"
             i=$(( i + 1 )); continue
         fi
 
@@ -252,51 +272,54 @@ devflow_select_findings() {
         # failed" blocker downstream, and an empty body files a real GitHub issue
         # with no content — silently, since only subslug was validated. Drop it here
         # instead, with its own breadcrumb naming which field was missing.
-        _title="$("$DEVFLOW_JQ" -r '.title // "" | if type=="string" then . else "" end' <<<"$_f" 2>/dev/null)" || _title=""
-        _body="$("$DEVFLOW_JQ" -r '.body // "" | if type=="string" then . else "" end' <<<"$_f" 2>/dev/null)" || _body=""
+        _title="$(devflow_jq -r '.title // "" | if type=="string" then . else "" end' <<<"$_f" 2>/dev/null)" || _title=""
+        _body="$(devflow_jq -r '.body // "" | if type=="string" then . else "" end' <<<"$_f" 2>/dev/null)" || _body=""
         if [ -z "$_title" ] || [ -z "$_body" ]; then
-            echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' with an absent or empty title and/or body (title empty: $([ -z "$_title" ] && echo yes || echo no), body empty: $([ -z "$_body" ] && echo yes || echo no))" >&2
+            _sf_drop "$_subslug" "it has an absent or empty title and/or body (title empty: $([ -z "$_title" ] && echo yes || echo no), body empty: $([ -z "$_body" ] && echo yes || echo no))"
             i=$(( i + 1 )); continue
         fi
 
-        # existing_issue: file as a recurrence under the one lifecycle record holding
-        # that number as a `filed` entry in this run's repository, keeping the
-        # record's stored category (meta-issue.sh rewrites the record's category to
-        # the --category it receives). An unresolved value — for example a
-        # non-integer or a number no single such record holds — is ignored, named
-        # on stderr, and the finding takes its composed key; a failed read withholds.
-        local _key="" _fcat="$category" _ei _ei_why="" _rec _ei_n=""
-        _ei="$("$DEVFLOW_JQ" -c 'if has("existing_issue") then .existing_issue else empty end' <<<"$_f" 2>/dev/null)" || {
+        # existing_issue: an open issue of this run's repository is kept, under the one
+        # lifecycle record holding it as a `filed` entry with that record's category
+        # (meta-issue.sh rewrites the record's category to the --category it receives),
+        # else under the composed key, with --category. A value known not to be one is
+        # ignored, named on stderr; a failed issue lookup withholds the finding.
+        local _key="" _fcat="$category" _ei _rec="" _ei_n="" _ei_state=""
+        _ei="$(devflow_jq -c 'if has("existing_issue") then .existing_issue else empty end' <<<"$_f" 2>/dev/null)" || {
             echo "::error::select-findings: could not read existing_issue of finding '${_subslug}' — withholding every finding for this pattern rather than filing a possible duplicate" >&2
             return 1
         }
         if [ -n "$_ei" ]; then
-            if ! "$DEVFLOW_JQ" -e 'type == "number" and . > 0 and . == floor' <<<"$_ei" >/dev/null 2>&1; then
-                _ei_why="not a positive JSON integer"
-            elif [ -z "$_sf_repo" ] && ! _sf_repo="$(_sf_run_repo)"; then
-                echo "::error::select-findings: the run's repository could not be resolved to look up existing_issue ${_ei} — withholding every finding for this pattern rather than filing a possible duplicate" >&2
-                return 1
-            elif ! _rec="$("$DEVFLOW_JQ" -c --argjson n "$_ei" --arg repo "$_sf_repo" '
+            _ei_n="$(devflow_jq -r 'if type == "number" and . > 0 and . == floor then floor else "" end' <<<"$_ei" 2>/dev/null)" || _ei_n=""
+            case "$_ei_n" in
+                ''|*[!0-9]*) _ei_state="not a positive JSON integer" ;;
+                *)
+                    _ei_state="$(_sf_issue_state "$_ei_n" "$_sf_repo")" || {
+                        echo "::warning::select-findings: withheld finding '${_subslug}' (category '${category}') — could not look up existing_issue ${_ei}: ${_ei_state}" >&2
+                        _dropped="$(devflow_jq -c --arg s "$_subslug" --arg r "withheld because the issue it names, #${_ei_n}, could not be looked up: ${_ei_state}" '. + [{subslug:$s,reason:$r}]' <<<"$_dropped")"
+                        i=$(( i + 1 )); continue
+                    } ;;
+            esac
+            if [ "$_ei_state" != "open" ]; then
+                echo "select-findings: ignored existing_issue ${_ei} of finding '${_subslug}' (category '${category}') — ${_ei_state}; filing under its composed key" >&2
+                _ei_n=""
+            elif ! _rec="$(devflow_jq -c --argjson n "$_ei_n" --arg repo "$_sf_repo" '
                     [ (.patterns // {}) | to_entries[]
                       | select(any((.value.meta_issues // [])[]; .number == $n and .repo == $repo and .state == "filed"))
                       | {key, category: .value.category} ]
                     | if length == 1 then .[0] else empty end' "$overrides" 2>/dev/null)"; then
                 echo "::error::select-findings: the lifecycle-record lookup for existing_issue ${_ei} failed — withholding every finding for this pattern rather than filing a possible duplicate" >&2
                 return 1
-            elif [ -z "$_rec" ]; then
-                _ei_why="no single lifecycle record holds it as an open entry in ${_sf_repo}"
-            else
-                _key="$("$DEVFLOW_JQ" -r '.key | strings' <<<"$_rec")" \
-                  && _fcat="$("$DEVFLOW_JQ" -r '.category | strings' <<<"$_rec")" || {
+            elif [ -n "$_rec" ]; then
+                _key="$(devflow_jq -r '.key | strings' <<<"$_rec")" \
+                  && _fcat="$(devflow_jq -r '.category | strings' <<<"$_rec")" || {
                     echo "::error::select-findings: could not read the lifecycle record existing_issue ${_ei} resolved to — withholding every finding for this pattern rather than filing a possible duplicate" >&2
                     return 1
                 }
-                _ei_n="$_ei"
             fi
-            [ -z "$_ei_why" ] || echo "select-findings: ignored existing_issue ${_ei} of finding '${_subslug}' (category '${category}') — ${_ei_why}; filing under its composed key" >&2
         fi
 
-        if [ -z "$_ei" ] || [ -n "$_ei_why" ]; then
+        if [ -z "$_rec" ]; then
             # Precheck the composer so a missing helper is not misread below as a
             # rejected subslug, which would silently drop every finding.
             if [ ! -x "$_SF_HERE/compose-filing-key.sh" ]; then
@@ -304,7 +327,7 @@ devflow_select_findings() {
                 return 1
             fi
             if ! _key="$("$_SF_HERE/compose-filing-key.sh" "$category" "$_subslug" 2>/dev/null)"; then
-                echo "select-findings: dropped a finding of category '${category}' — compose-filing-key.sh rejected subslug '${_subslug}' (illegal or empties after canonicalization)" >&2
+                _sf_drop "$_subslug" "compose-filing-key.sh rejected subslug '${_subslug}' (illegal or empties after canonicalization)"
                 i=$(( i + 1 )); continue
             fi
         fi
@@ -314,25 +337,45 @@ devflow_select_findings() {
         # loudly, rather than turned into a failed filing.
         case "$_key" in
             ''|*[!A-Za-z0-9_-]*)
-                echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — filing key '${_key}' falls outside the [A-Za-z0-9_-]+ grammar" >&2
+                _sf_drop "$_subslug" "filing key '${_key}' falls outside the [A-Za-z0-9_-]+ grammar"
                 i=$(( i + 1 )); continue ;;
         esac
         case "$_fcat" in
             ''|*[!a-z0-9-]*)
-                echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — category '${_fcat}' for key '${_key}' falls outside the [a-z0-9-]+ grammar" >&2
+                _sf_drop "$_subslug" "category '${_fcat}' for key '${_key}' falls outside the [a-z0-9-]+ grammar"
                 i=$(( i + 1 )); continue ;;
         esac
 
-        # Two findings reaching one key — for example two subslugs composing
-        # alike, or two findings naming one issue — would double-count against
-        # the caps and file twice. Drop the second.
-        if "$DEVFLOW_JQ" -e --arg key "$_key" 'any(.[]; .key == $key)' <<<"$_out" >/dev/null 2>&1; then
-            echo "select-findings: dropped a finding of category '${category}' subslug '${_subslug}' — key '${_key}' was already accepted earlier in this same selection" >&2
+        # Drop a finding only when its used_prs (the pull requests the open issue it names
+        # already uses) and the findings accepted for the same issue together hold every
+        # pull request it cites; one with no readable citation is kept. A finding's
+        # issue is the one it names, else the open one meta-issue.sh takes from its key's
+        # record, else whatever its key reaches.
+        local _why
+        _why="$(devflow_jq -r --arg key "$_key" --arg ei "$_ei_n" --argjson f "$_f" \
+              --arg repo "$_sf_repo" --slurpfile ov "$overrides" '
+              def target: .existing_issue // ([ ($ov[0].patterns[.key].meta_issues // [])[]
+                  | select(.repo == $repo and .state == "filed") | .number | numbers
+                  | select(. > 0 and . == floor) ] | max) // .key;
+              ({key: $key, existing_issue: ($ei | tonumber? // null)} | target) as $t
+              | [ .[] | select(target == $t) ] as $same
+              | ($f.evidence_prs | arrays // []) as $prs
+              | (if $ei == "" then [] else ($f.used_prs | arrays // []) end) as $used
+              | if ($prs | length) > 0
+                  and ($prs - [ ($used, ($same[].evidence_prs | arrays)) | .[] | numbers, strings ]) == []
+                then ($t | if type == "number" then "issue #\(.) or " else "" end)
+                  + "findings already accepted for the same issue cite every pull request it cites"
+                else empty end' <<<"$_out")" || {
+            echo "::error::select-findings: the repeat check of finding '${_subslug}' failed — withholding every finding for this pattern rather than filing a possible duplicate" >&2
+            return 1
+        }
+        if [ -n "$_why" ]; then
+            _sf_drop "$_subslug" "$_why"
             i=$(( i + 1 )); continue
         fi
 
         # Cap decision — from the SHIPPED owner, no cap arm of our own. The comparands
-        # grow with _filed_here (issues this call already accepted).
+        # grow with _filed_here (findings this call already accepted).
         local _per_cat_now _open_now _verdict
         _per_cat_now=$(( _base_per_cat + _filed_here ))
         _open_now=$(( _base_open + _filed_here ))
@@ -342,13 +385,13 @@ devflow_select_findings() {
             # Record the withhold so the orchestrator can name it in the report's
             # "withheld by a filing cap" section — the same {tag, cap} shape the
             # legacy path appends (issue #788 disclosure guarantee).
-            _withheld="$("$DEVFLOW_JQ" -c --arg tag "$_key" --arg cap "$_verdict" '. + [{tag:$tag,cap:$cap}]' <<<"$_withheld")"
+            _withheld="$(devflow_jq -c --arg tag "$_key" --arg cap "$_verdict" '. + [{tag:$tag,cap:$cap}]' <<<"$_withheld")"
             i=$(( i + 1 )); continue
         fi
 
         # Accepted — append the enriched finding, carrying the resolved key, category
         # and issue number.
-        _out="$("$DEVFLOW_JQ" -c --arg key "$_key" --arg cat "$_fcat" --arg sub "$_subslug" --arg ei "$_ei_n" --argjson f "$_f" '
+        _out="$(devflow_jq -c --arg key "$_key" --arg cat "$_fcat" --arg sub "$_subslug" --arg ei "$_ei_n" --argjson f "$_f" '
             . + [ { key: $key, subslug: $sub, category: $cat,
                     title: ($f.title // ""), body: ($f.body // ""),
                     evidence_prs: ($f.evidence_prs // []), rationale: ($f.rationale // "") }
@@ -362,6 +405,11 @@ devflow_select_findings() {
     if [ -n "$withheld_file" ]; then
         printf '%s' "$_withheld" > "$withheld_file" 2>/dev/null \
           || echo "::warning::select-findings: could not write the withheld-findings file '${withheld_file}' — cap-withheld findings for '${category}' will be absent from the report's withheld section (they are still named on stderr)" >&2
+    fi
+
+    if [ -n "$dropped_file" ]; then
+        printf '%s' "$_dropped" > "$dropped_file" 2>/dev/null \
+          || echo "::warning::select-findings: could not write the dropped-findings file '${dropped_file}' — its rows for '${category}' will be absent from the report (stderr still carries them)" >&2
     fi
 
     printf '%s\n' "$_out"

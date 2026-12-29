@@ -24,6 +24,7 @@
 # capped at max_prs_per_run. `pr_key` is the canonical "<owner>/<name>#<number>"
 # comparison key; the already-processed filter keys on it, never on the number.
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the sourced sibling resolver (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -109,7 +110,7 @@ _add_candidates() {  # $1 = JSON array of PR objects
     # cleans then re-raises (the function returns nonzero, so `set -e` still aborts the
     # caller) — preferred here over a `trap` because this file uses sequential single-owner
     # EXIT traps and a trap set in this function would clobber the active one.
-    CANDIDATES="$("$DEVFLOW_JQ" -nc --slurpfile a "$_a_file" --argjson b "$1" '$a[0] + $b | unique_by(.number)')" \
+    CANDIDATES="$(devflow_jq -nc --slurpfile a "$_a_file" --argjson b "$1" '$a[0] + $b | unique_by(.number)')" \
       || { rm -f "$_a_file"; return 1; }
     rm -f "$_a_file"
 }
@@ -143,13 +144,13 @@ if [ -n "$EXPLICIT_PRS" ]; then
         if ! _PRJSON="$("$DEVFLOW_GH" pr view "$_p" --repo "$REPO" --json number,headRefName,mergedAt,state,labels,closingIssuesReferences,author 2>/dev/null)"; then
             echo "::warning::scan --prs: could not fetch PR ${_p}; skipping" >&2; continue
         fi
-        _STATE="$(echo "$_PRJSON" | "$DEVFLOW_JQ" -r '.state // ""')"
-        _HEAD="$(echo "$_PRJSON" | "$DEVFLOW_JQ" -r '.headRefName // ""')"
+        _STATE="$(echo "$_PRJSON" | devflow_jq -r '.state // ""')"
+        _HEAD="$(echo "$_PRJSON" | devflow_jq -r '.headRefName // ""')"
         if [ "$_STATE" != "MERGED" ]; then
             echo "::warning::scan --prs: PR ${_p} is ${_STATE:-unknown}, not MERGED; skipping" >&2; continue
         fi
         _WATCHED=false
-        _author_is_watched "$(echo "$_PRJSON" | "$DEVFLOW_JQ" -r '.author.login // ""')" && _WATCHED=true
+        _author_is_watched "$(echo "$_PRJSON" | devflow_jq -r '.author.login // ""')" && _WATCHED=true
         # Split the jq exit status from the empty-result case. `select(…)` emits the
         # object on a match and nothing on a legitimate non-match — both exit 0 — so
         # the empty string alone cannot distinguish "evaluated and excluded" from
@@ -162,7 +163,7 @@ if [ -n "$EXPLICIT_PRS" ]; then
         # breadcrumb on stderr is the right granularity rather than a hard exit.
         set +e
         # argjson-ok: watched -- bounded scalar (boolean flag).
-        _SEL="$(echo "$_PRJSON" | "$DEVFLOW_JQ" -c --arg impl "$IMPL_PREFIX" --arg repo "$REPO" --argjson watched "$_WATCHED" \
+        _SEL="$(echo "$_PRJSON" | devflow_jq -c --arg impl "$IMPL_PREFIX" --arg repo "$REPO" --argjson watched "$_WATCHED" \
             "select($RETRO_PREDICATE) | {number, headRefName, mergedAt, repo: \$repo, pr_key: (\$repo + \"#\" + (.number|tostring))}" 2>"$PRS_ERR")"
         _SEL_RC=$?
         set -e
@@ -175,7 +176,7 @@ if [ -n "$EXPLICIT_PRS" ]; then
         _add_candidates "[$_SEL]"
     done
     rm -f "$PRS_ERR"
-    echo "$CANDIDATES" | "$DEVFLOW_JQ" -c --argjson cap "$MAX_PRS" --arg repo "$REPO" 'sort_by(.mergedAt) | [.[0:$cap][] | {number, headRefName, mergedAt, repo: $repo, pr_key: ($repo + "#" + (.number|tostring))}]'  # argjson-ok: cap -- scalar int
+    echo "$CANDIDATES" | devflow_jq -c --argjson cap "$MAX_PRS" --arg repo "$REPO" 'sort_by(.mergedAt) | [.[0:$cap][] | {number, headRefName, mergedAt, repo: $repo, pr_key: ($repo + "#" + (.number|tostring))}]'  # argjson-ok: cap -- scalar int
     exit 0
 fi
 
@@ -210,7 +211,7 @@ trap 'rm -f "$FETCH_ERR"' EXIT
 if LABEL_BATCH="$("$DEVFLOW_GH" pr list --repo "$REPO" --state merged \
         --search "merged:>=${SINCE} label:${PROVENANCE_LABEL}" \
         --json number,headRefName,mergedAt --limit 100 2>"$FETCH_ERR")"; then
-    LABEL_BATCH="$(echo "$LABEL_BATCH" | "$DEVFLOW_JQ" '[.[] | {number, headRefName, mergedAt}]' 2>"$FETCH_ERR")" \
+    LABEL_BATCH="$(echo "$LABEL_BATCH" | devflow_jq '[.[] | {number, headRefName, mergedAt}]' 2>"$FETCH_ERR")" \
         || { echo "::warning::scan: jq reshape of the provenance-label batch failed ($(tr '\n' ' ' < "$FETCH_ERR" | cut -c1-300)); treating as empty" >&2; LABEL_BATCH='[]'; DEGRADED=1; }
 else
     echo "::warning::gh pr list provenance-label search (label:${PROVENANCE_LABEL}) failed ($(tr '\n' ' ' < "$FETCH_ERR" | cut -c1-300))" >&2; LABEL_BATCH='[]'; DEGRADED=1
@@ -242,7 +243,7 @@ else
                 # These are watched-author results, so $watched is true for the
                 # closes-issue path (b). Filter locally with the shared predicate.
                 # argjson-ok: watched -- bounded scalar literal (true).
-                BATCH="$(echo "$BATCH" | "$DEVFLOW_JQ" --arg impl "$IMPL_PREFIX" --argjson watched true \
+                BATCH="$(echo "$BATCH" | devflow_jq --arg impl "$IMPL_PREFIX" --argjson watched true \
                     "[.[] | select($RETRO_PREDICATE) | {number, headRefName, mergedAt}]" 2>"$FETCH_ERR")" \
                     || { echo "::warning::scan: jq reshape failed for author:${_form} ($(tr '\n' ' ' < "$FETCH_ERR" | cut -c1-300)); treating as empty" >&2; BATCH='[]'; DEGRADED=1; }
             else
@@ -282,17 +283,17 @@ _decode_existing() {  # $1 = jsonl text, $2 = source label for breadcrumbs
     # (materialize-retrospectives.sh) is the one writer that gives such a record
     # the repository whose store holds it, and replaces it when that PR is analysed
     # again.
-    if ! EXISTING="$(printf '%s' "$1" | "$DEVFLOW_JQ" -s --arg legacy "$LEGACY_RECORD_REPO" '
+    if ! EXISTING="$(printf '%s' "$1" | devflow_jq -s --arg legacy "$LEGACY_RECORD_REPO" '
             map(select(.pr != null)
                 | ((((.repo | strings) // "") | if . == "" then $legacy else . end) + "#" + (.pr|tostring)))' 2>"$ERR")"; then
         echo "::error::scan: parsing $2 failed — unparseable content: $(cat "$ERR")" >&2
         exit 1
     fi
-    _LEGACY_DEFAULTED="$(printf '%s' "$1" | "$DEVFLOW_JQ" -s '[.[] | select(.pr != null) | select((((.repo | strings) // "")) == "")] | length' 2>/dev/null)" || _LEGACY_DEFAULTED=0
+    _LEGACY_DEFAULTED="$(printf '%s' "$1" | devflow_jq -s '[.[] | select(.pr != null) | select((((.repo | strings) // "")) == "")] | length' 2>/dev/null)" || _LEGACY_DEFAULTED=0
     if [ "${_LEGACY_DEFAULTED:-0}" -gt 0 ]; then
         echo "::warning::scan: ${_LEGACY_DEFAULTED} retrospectives.jsonl record(s) name no repository; binding them to '${LEGACY_RECORD_REPO}' for this scan; the next merge of new records gives them this run's repository." >&2
     fi
-    if [ "$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" 'length')" -eq 0 ]; then
+    if [ "$(printf '%s' "$EXISTING" | devflow_jq 'length')" -eq 0 ]; then
         echo "::error::scan: $2 yielded zero pr records (empty, truncated, pr-less or schema-drifted content) — refusing to treat the backlog as unprocessed (would re-queue everything and create duplicate retrospectives)" >&2
         exit 1
     fi
@@ -331,11 +332,11 @@ printf '%s' "$EXISTING" > "$_e_file"
 # would skip the trailing `rm -f` and orphan the temp. The localized `|| { rm; exit 1; }`
 # cleans then re-raises with the same rc the surrounding code uses on error (line above),
 # rather than a `trap` that would clobber the active ERR EXIT trap set earlier.
-UNPROC="$(echo "$CANDIDATES" | "$DEVFLOW_JQ" --slurpfile e "$_e_file" --arg repo "$REPO" '[.[] | select(($repo + "#" + (.number|tostring)) as $k | ($e[0] | index($k) | not))] | sort_by(.mergedAt)')" \
+UNPROC="$(echo "$CANDIDATES" | devflow_jq --slurpfile e "$_e_file" --arg repo "$REPO" '[.[] | select(($repo + "#" + (.number|tostring)) as $k | ($e[0] | index($k) | not))] | sort_by(.mergedAt)')" \
   || { rm -f "$_e_file"; exit 1; }
 rm -f "$_e_file"
-N="$(echo "$UNPROC" | "$DEVFLOW_JQ" 'length')"
+N="$(echo "$UNPROC" | devflow_jq 'length')"
 if [ "$N" -gt "$MAX_PRS" ]; then
     echo "scan: $N unprocessed PRs, capping to $MAX_PRS" >&2
 fi
-echo "$UNPROC" | "$DEVFLOW_JQ" -c --argjson cap "$MAX_PRS" --arg repo "$REPO" '[.[0:$cap][] | {number, headRefName, mergedAt, repo: $repo, pr_key: ($repo + "#" + (.number|tostring))}]'  # argjson-ok: cap -- scalar int
+echo "$UNPROC" | devflow_jq -c --argjson cap "$MAX_PRS" --arg repo "$REPO" '[.[0:$cap][] | {number, headRefName, mergedAt, repo: $repo, pr_key: ($repo + "#" + (.number|tostring))}]'  # argjson-ok: cap -- scalar int

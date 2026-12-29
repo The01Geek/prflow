@@ -41,9 +41,9 @@ workflows. A few areas warrant care:
   `~` on the merge write path as a backstop; do not rely on it to catch secrets.
 - **Skills run shell commands.** PRFlow's skills execute `git`, `gh`, `jq`, and
   bundled Python helpers. Review the skills you install, as you would any plugin.
-- **The retrospective loop opens issues and pushes the telemetry branch** on the
+- **The retrospective loop opens, labels and comments on issues and pushes the telemetry branch** on the
   configured repository: its steps save the learnings store to the telemetry branch and
-  file each recurring pattern as an issue for human triage. The one-time learnings
+  file recurring patterns as issues, or comment on open ones, for human triage. The one-time learnings
   migration (`/prflow:init`, `install.sh --apply`) only stages a removal from the
   default branch for a human to commit.
 

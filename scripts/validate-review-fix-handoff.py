@@ -916,13 +916,13 @@ def _validate_intake(data, *, checkout_root, dispatch_id, issue_number, run_id, 
     elif completed is not None and not isinstance(completed, dict):
         offending.append("completed_steps: must be an object or null")
 
-    dependency = sect("dependency")
-    if dependency is not None:
-        result = dependency.get("result")
-        if not stop and result != "PROCEED":
-            offending.append("dependency.result: must be 'PROCEED' when outcome is proceed")
-        elif stop and not (result is None or _is_str(result)):
-            offending.append("dependency.result: must be a string or null")
+    result = (sect("dependency") or {}).get("result")
+    if not stop and not (_is_str(result)
+                         and re.fullmatch(r"PROCEED( [0-9]+(,[0-9]+)*)?", result)):
+        offending.append("dependency.result: must be 'PROCEED' or 'PROCEED <n>[,<n>...]' "
+                         "when outcome is proceed")
+    elif stop and not (result is None or _is_str(result)):
+        offending.append("dependency.result: must be a string or null")
 
     ext = data.get("extension")
     _check_extension(ext, offending)

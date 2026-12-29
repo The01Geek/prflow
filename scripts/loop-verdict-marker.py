@@ -119,10 +119,10 @@ warn on a top-level key outside it. `read`, `build-deferrals` and `install-recor
 
   build-deferrals --run-root DIR --iteration N
       Writes DIR/deferrals.json from the `fix_decisions` of iter-1..N.json: every
-      `claim-quality` / `out-of-scope` / `already-tracked` row (a `criterion conflict:` row
-      excluded) and every `settled-by-disclosure` row that no matching row in a later iteration
-      supersedes. Within one iteration, only a later `applied`, `pushed_back` or deferral row
-      supersedes it. Two rows match when their findings share
+      `out-of-scope` / `already-tracked` / `settled-by-disclosure` row that no matching
+      row in a later iteration supersedes. Within one iteration, only a later row that is
+      `applied` or `pushed_back`, or of one of these three categories, supersedes it. A
+      `claim-quality` row is never written or listed in `rejected`. Two rows match when their findings share
       `defect_signature` file and kind with overlapping line ranges (a missing range overlaps
       any), else when their checklist items (the Step 1 return's checklist, else the record's)
       share a `claim_signature`, else when their `source_file` and `claim_text` are equal; ids
@@ -1296,8 +1296,8 @@ def _cmd_continue_run(args: argparse.Namespace) -> int:
 
 # ── Loop Exit: build-deferrals and render-exit; contracts in the module docstring ──────────
 
-_DEFERRAL_CATEGORIES = ("claim-quality", "out-of-scope", "already-tracked")
 _FORECLOSURE = "settled-by-disclosure"
+_DEFERRAL_CATEGORIES = ("out-of-scope", "already-tracked", _FORECLOSURE)
 _BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 
 
@@ -1396,11 +1396,7 @@ def _same_finding(a: tuple, b: tuple) -> bool:
 
 
 def _is_deferral(row: dict) -> bool:
-    category = row.get("skip_category")
-    evidence = row.get("evidence")
-    if category in _DEFERRAL_CATEGORIES:
-        return not (isinstance(evidence, str) and evidence.startswith("criterion conflict:"))
-    return category == _FORECLOSURE
+    return row.get("skip_category") in _DEFERRAL_CATEGORIES
 
 
 def _overlaps(hunks: list, line_range, tolerance: int) -> bool:

@@ -79,6 +79,7 @@
 #   DEVFLOW_CONFIG_FILE  override the config path (used by tests).
 
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the sourced sibling resolver (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -188,7 +189,7 @@ collect_valid_files() {
       # workpad as an object (.phase3_findings etc.), so a valid-but-non-object
       # file (stray array/number/string from a partial write) would crash jq and
       # abort the wrapper under set -e. Skip it instead, honoring best-effort.
-      if "$DEVFLOW_JQ" -e 'type == "object"' "$f" >/dev/null 2>&1; then
+      if devflow_jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
         VALID_FILES+=("$f")
       else
         VALID_FILES_SKIPPED=$(( VALID_FILES_SKIPPED + 1 ))
@@ -263,7 +264,7 @@ compute_config_fingerprint() {
 classify_return_file() {
   local file="$1" mode
   [ -e "$file" ] || { printf 'absent'; return 0; }
-  if ! mode="$("$DEVFLOW_JQ" -r 'if type != "object" then "malformed" elif (.dispatch_mode == "fanned-out" or .dispatch_mode == "unavailable") then .dispatch_mode else "malformed" end' "$file" 2>/dev/null)"; then
+  if ! mode="$(devflow_jq -r 'if type != "object" then "malformed" elif (.dispatch_mode == "fanned-out" or .dispatch_mode == "unavailable") then .dispatch_mode else "malformed" end' "$file" 2>/dev/null)"; then
     mode="malformed"
   fi
   mode="${mode//$'\r'/}"  # a native Windows jq.exe ends the line with CR (#1050)
@@ -285,7 +286,7 @@ build_return_file_map() {
     # Key the map by the record's OWN (.iter|tostring), matching the jq lookup
     # $return_files[($it.iter|tostring)] — keying by the filename ordinal made the
     # record and the map disagree whenever .iter != N (a present file read absent).
-    if ! key="$("$DEVFLOW_JQ" -r 'if type == "object" then (.iter | tostring) else "null" end' "$iter" 2>/dev/null)"; then
+    if ! key="$(devflow_jq -r 'if type == "object" then (.iter | tostring) else "null" end' "$iter" 2>/dev/null)"; then
       key="null"
     fi
     [ -n "$key" ] || key="null"
@@ -295,7 +296,7 @@ build_return_file_map() {
       # Reassign obj ONLY on jq success: `obj="$(failing-jq)"` captures empty stdout
       # before `!` sees the status, which would clobber the WHOLE map — not just this
       # entry — on a mid-loop fold failure.
-      if folded="$("$DEVFLOW_JQ" -c --arg n "$key" --arg entry "$entry" --arg mode "$mode" '.[$n][$entry] = $mode' <<<"$obj" 2>/dev/null)"; then
+      if folded="$(devflow_jq -c --arg n "$key" --arg entry "$entry" --arg mode "$mode" '.[$n][$entry] = $mode' <<<"$obj" 2>/dev/null)"; then
         obj="$folded"
       else
         echo "::warning::efficiency-trace.sh: could not fold return-file state for iter-${n} ${entry} into the corroboration map; the prior map is kept and this entry reads as absent" >&2
@@ -349,17 +350,17 @@ commit_files() {
 # ends each line with one (#1050).
 fill_iter_record() {
   local iter="$1" dir="$2" root="$3" n ret ret_label rf state eligible reads shape sha_kind sha files err ff="null" trc=0
-  "$DEVFLOW_JQ" -s -e 'length == 1 and (.[0] | type == "object" and .synthesized != true and .source != "review")' "$iter" >/dev/null 2>&1 || trc=$?
+  devflow_jq -s -e 'length == 1 and (.[0] | type == "object" and .synthesized != true and .source != "review")' "$iter" >/dev/null 2>&1 || trc=$?
   case "$trc" in
     0) ;;
     1) return 1 ;;
-    *) "$DEVFLOW_JQ" empty "$iter" >/dev/null 2>&1 || return 1
+    *) devflow_jq empty "$iter" >/dev/null 2>&1 || return 1
        echo "::warning::efficiency-trace.sh --persist: could not fill '${iter##*/}' (jq failed, rc=${trc}); left unfilled" >&2
        return 2 ;;
   esac
   n="${iter##*/iter-}"; n="${n%.json}"
   ret="$dir/engine-return-step1-iter-${n}.json"; ret_label="${ret##*/}"
-  rf="$("$DEVFLOW_JQ" -r '.restored_from | strings' "$iter" 2>/dev/null)" || rf=""
+  rf="$(devflow_jq -r '.restored_from | strings' "$iter" 2>/dev/null)" || rf=""
   rf="${rf//$'\r'/}"
   case "$rf" in
     ''|.|..|*/*) ;;
@@ -367,17 +368,17 @@ fill_iter_record() {
   esac
   state="$(classify_return_file "$ret")"
   eligible=1
-  "$DEVFLOW_JQ" -e '.dispatch_disposition == null and ((has("dispatch_mode") | not) or .dispatch_mode == "fanned-out")' "$iter" >/dev/null 2>&1 || eligible=0
+  devflow_jq -e '.dispatch_disposition == null and ((has("dispatch_mode") | not) or .dispatch_mode == "fanned-out")' "$iter" >/dev/null 2>&1 || eligible=0
   if [ "$state" = "fanned-out" ] && [ "$eligible" = 0 ]; then
     state="untrusted"
   fi
   if [ "$state" != "fanned-out" ] \
-    && ! "$DEVFLOW_JQ" -e 'has("diff_profile") and has("phase3_dispatched") and has("expected_reviewers") and has("cap_drops") and has("checklist")' "$iter" >/dev/null 2>&1; then
+    && ! devflow_jq -e 'has("diff_profile") and has("phase3_dispatched") and has("expected_reviewers") and has("cap_drops") and has("checklist")' "$iter" >/dev/null 2>&1; then
     if [ "$state" = untrusted ]; then
       shape="fanned-out"
     elif [ "$state" = absent ]; then
       shape=absent
-    elif ! shape="$("$DEVFLOW_JQ" -s -r 'if length != 1 then "\(length) JSON values" elif (.[0] | type) == "object" then "dispatch_mode \(.[0].dispatch_mode | tojson)" else (.[0] | type) end' "$ret" 2>/dev/null)"; then
+    elif ! shape="$(devflow_jq -s -r 'if length != 1 then "\(length) JSON values" elif (.[0] | type) == "object" then "dispatch_mode \(.[0].dispatch_mode | tojson)" else (.[0] | type) end' "$ret" 2>/dev/null)"; then
       shape=""
     fi
     shape="${shape//$'\r'/}"
@@ -385,7 +386,7 @@ fill_iter_record() {
     # An ineligible record's own dispatch fields explain the no-fill whatever the
     # return file's state.
     if [ "$eligible" = 0 ]; then
-      reads="$("$DEVFLOW_JQ" -r '"dispatch_mode \(.dispatch_mode | tojson), dispatch_disposition \(.dispatch_disposition | tojson)"' "$iter" 2>/dev/null)" || reads=""
+      reads="$(devflow_jq -r '"dispatch_mode \(.dispatch_mode | tojson), dispatch_disposition \(.dispatch_disposition | tojson)"' "$iter" 2>/dev/null)" || reads=""
       reads="${reads//$'\r'/}"
       shape="${shape} but the record reads ${reads:-unreadable dispatch fields}"
     fi
@@ -393,7 +394,7 @@ fill_iter_record() {
   fi
   # Same derivation as synthesize_iter_workpads: commit-anchored, so a later merge
   # moving HEAD cannot change it.
-  sha_kind="$("$DEVFLOW_JQ" -r 'if has("fix_files") then "present" elif (has("fix_commit_sha") | not) then "absent"
+  sha_kind="$(devflow_jq -r 'if has("fix_files") then "present" elif (has("fix_commit_sha") | not) then "absent"
     elif (.fix_commit_sha | type) != "string" then (.fix_commit_sha | type)
     elif (.fix_commit_sha | test("\\A([0-9a-fA-F]{40}|[0-9a-fA-F]{64})\\z")) then "sha" else "not-sha" end' "$iter" 2>/dev/null)" || sha_kind=""
   sha_kind="${sha_kind//$'\r'/}"
@@ -401,16 +402,16 @@ fill_iter_record() {
   case "$sha_kind" in
     present) ;;
     null) ff="[]" ;;
-    not-sha) err="fix_commit_sha $("$DEVFLOW_JQ" -c '.fix_commit_sha' "$iter" 2>/dev/null) is not a commit sha" ;;
+    not-sha) err="fix_commit_sha $(devflow_jq -c '.fix_commit_sha' "$iter" 2>/dev/null) is not a commit sha" ;;
     sha)
-      sha="$("$DEVFLOW_JQ" -r '.fix_commit_sha' "$iter" 2>/dev/null)" || sha=""
+      sha="$(devflow_jq -r '.fix_commit_sha' "$iter" 2>/dev/null)" || sha=""
       sha="${sha%$'\r'}"
       if ! [[ "$sha" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]]; then
         err="fix_commit_sha could not be read"
       elif ! files="$(commit_files "$root" "$sha" 2>/dev/null)"; then
         err="$(commit_files "$root" "$sha" 2>&1 >/dev/null)" || true
         err="git could not list the files of ${sha}: ${err%%$'\n'*}"
-      elif ! ff="$(printf '%s' "$files" | "$DEVFLOW_JQ" -Rsc 'split("\n") | map(select(length > 0))')"; then
+      elif ! ff="$(printf '%s' "$files" | devflow_jq -Rsc 'split("\n") | map(select(length > 0))')"; then
         ff="null"; err="jq could not list the commit's files"
       fi ;;
     *) err="fix_commit_sha is ${sha_kind:-unreadable}" ;;
@@ -421,7 +422,7 @@ fill_iter_record() {
   local ret_arg=(--argjson e '[]')
   [ "$state" = "fanned-out" ] && ret_arg=(--slurpfile e "$ret")
   local filled missing
-  filled="$("$DEVFLOW_JQ" -c "${ret_arg[@]}" --argjson ff "$ff" '
+  filled="$(devflow_jq -c "${ret_arg[@]}" --argjson ff "$ff" '
     def fill($k; $v): if has($k) then . else .[$k] = $v end;
     $e[0] as $e
     | reduce ("diff_profile", "phase3_dispatched", "expected_reviewers", "cap_drops") as $k
@@ -436,7 +437,7 @@ fill_iter_record() {
   }
   filled="${filled%$'\r'}"
   if [ "$state" = "fanned-out" ]; then
-    missing="$(printf '%s' "$filled" | "$DEVFLOW_JQ" -r '[("diff_profile", "phase3_dispatched", "expected_reviewers", "cap_drops", "checklist") as $k | select(has($k) | not) | $k] | join(", ")' 2>/dev/null)"
+    missing="$(printf '%s' "$filled" | devflow_jq -r '[("diff_profile", "phase3_dispatched", "expected_reviewers", "cap_drops", "checklist") as $k | select(has($k) | not) | $k] | join(", ")' 2>/dev/null)"
     missing="${missing//$'\r'/}"
     [ -n "$missing" ] && echo "::warning::efficiency-trace.sh --persist: '${iter##*/}' still lacks ${missing}: ${ret_label} carries no usable value" >&2
   fi
@@ -484,14 +485,14 @@ emit_jq() {
   # jq -s over zero files yields null, not []; feed an explicit empty array so the
   # filter (which expects an array) degrades to an empty record.
   if [ "${#VALID_FILES[@]}" -eq 0 ]; then
-    printf '[]\n' | "$DEVFLOW_JQ" -f "$HERE/efficiency-trace.jq" \
+    printf '[]\n' | devflow_jq -f "$HERE/efficiency-trace.jq" \
       --arg slug "$slug" \
       --arg generated_at "$generated_at" \
       --argjson cut_candidate_min_dispatch "$THRESHOLD" \
       --argjson config_fingerprint "$config_fingerprint" \
       --argjson return_files "$return_files"
   else
-    "$DEVFLOW_JQ" --slurp -f "$HERE/efficiency-trace.jq" \
+    devflow_jq --slurp -f "$HERE/efficiency-trace.jq" \
       --arg slug "$slug" \
       --arg generated_at "$generated_at" \
       --argjson cut_candidate_min_dispatch "$THRESHOLD" \
@@ -627,7 +628,7 @@ recorded_fix_shas() {
   for f in "$root"/.prflow/tmp/review/*/*/iter-*.json "$root"/.prflow/logs/review/*/*/iter-*.json; do
     [ -e "$f" ] || continue
     case "$f" in "$skip_dir"/*) continue ;; esac
-    if ! sha_out="$("$DEVFLOW_JQ" -r 'if (.fix_commit_sha | type) == "string" then .fix_commit_sha else empty end' "$f" 2>/dev/null)"; then
+    if ! sha_out="$(devflow_jq -r 'if (.fix_commit_sha | type) == "string" then .fix_commit_sha else empty end' "$f" 2>/dev/null)"; then
       echo "::warning::efficiency-trace.sh --persist: could not read fix_commit_sha from ${f} (unreadable or malformed workpad); its sha (if any) cannot be excluded from synthesis" >&2
       continue
     fi
@@ -639,7 +640,7 @@ recorded_fix_shas() {
   ref="$(devflow_telemetry_ref)"
   while IFS= read -r blob_path; do
     case "$blob_path" in */iter-*.json) ;; *) continue ;; esac
-    if ! sha_out="$(devflow_telemetry_show_blob "$root" "$ref" "$blob_path" | "$DEVFLOW_JQ" -r 'if (.fix_commit_sha | type) == "string" then .fix_commit_sha else empty end' 2>/dev/null)"; then
+    if ! sha_out="$(devflow_telemetry_show_blob "$root" "$ref" "$blob_path" | devflow_jq -r 'if (.fix_commit_sha | type) == "string" then .fix_commit_sha else empty end' 2>/dev/null)"; then
       echo "::warning::efficiency-trace.sh --persist: could not read fix_commit_sha from ${ref}:${blob_path} (unreadable or malformed telemetry blob); its sha (if any) cannot be excluded from synthesis" >&2
       continue
     fi
@@ -868,7 +869,7 @@ synthesize_iter_workpads() {
     # no-op stub when its lib is unsourceable, and an unreadable sibling workpad is
     # skipped without its sha being excluded — so the stronger claim would assert a state
     # the code never observed (the all-output-channels honesty rule).
-    if jq_err="$("$DEVFLOW_JQ" -n --argjson iter "$n" --arg sha "$sha" --arg files "$files" --arg files_ok "$files_ok" \
+    if jq_err="$(devflow_jq -n --argjson iter "$n" --arg sha "$sha" --arg files "$files" --arg files_ok "$files_ok" \
          'def unrec($what): {status: "unrecoverable",
             reason: ("fix-commit-only synthesis: no iteration record was found for this run, and a fix commit carries no trace of " + $what)};
           {iter: $iter, fix_commit_sha: $sha,
@@ -918,9 +919,9 @@ stamp_emitted_provenance() {
     # Backfill only a valid JSON OBJECT that lacks a `synthesized` key. `jq -e`
     # exits non-zero on a false/empty result AND on a parse/open failure, so a
     # malformed or non-object record falls through untouched.
-    "$DEVFLOW_JQ" -e 'type == "object" and (has("synthesized") | not)' "$f" >/dev/null 2>&1 || continue
+    devflow_jq -e 'type == "object" and (has("synthesized") | not)' "$f" >/dev/null 2>&1 || continue
     tmp="${f}.prov-tmp"
-    if ! { err="$("$DEVFLOW_JQ" '.synthesized = false' "$f" 2>&1 > "$tmp")" && mv "$tmp" "$f"; }; then
+    if ! { err="$(devflow_jq '.synthesized = false' "$f" 2>&1 > "$tmp")" && mv "$tmp" "$f"; }; then
       rm -f "$tmp" 2>/dev/null || true
       echo "::warning::efficiency-trace.sh --persist: could not backfill emitted provenance (synthesized:false) into '$(basename "$f")' (${err:-write/move failed}); left untouched, best-effort" >&2
     fi
@@ -960,7 +961,7 @@ synthesize_shadow_markers() {
     # "surfacing failures" convention, so a malformed workpad that dropped a real
     # promoted shadow (the issue-304 drop shape this floor recovers) leaves a signal
     # rather than an unattributed silence.
-    if ! has_shadow="$("$DEVFLOW_JQ" -r 'if .shadow == null then "no" else "yes" end' "$iter" 2>/dev/null)"; then
+    if ! has_shadow="$(devflow_jq -r 'if .shadow == null then "no" else "yes" end' "$iter" 2>/dev/null)"; then
       echo "::warning::efficiency-trace.sh --persist: could not read '.shadow' from $(basename "$iter") (unreadable or malformed workpad); its shadow attribution (if any) cannot be recovered" >&2
       continue
     fi
@@ -972,7 +973,7 @@ synthesize_shadow_markers() {
     # is an adversarial-input guard, consistent with the guard-class-2 discipline.
     next="$dir/iter-$((10#$n + 1)).json"
     [ -e "$next" ] || continue
-    if ! promoted="$("$DEVFLOW_JQ" -r 'if .loop_role == "promoted" then "yes" else "no" end' "$next" 2>/dev/null)"; then
+    if ! promoted="$(devflow_jq -r 'if .loop_role == "promoted" then "yes" else "no" end' "$next" 2>/dev/null)"; then
       echo "::warning::efficiency-trace.sh --persist: could not read '.loop_role' from $(basename "$next") (unreadable or malformed workpad); cannot confirm promotion evidence for $(basename "$iter")" >&2
       continue
     fi
@@ -980,7 +981,7 @@ synthesize_shadow_markers() {
     # Classify the producer-written provenance inside jq and branch only on the
     # resulting token. The two synthesis-licensing literals are a coupled
     # producer/consumer contract pinned by lib/test/run.sh.
-    if ! provenance="$("$DEVFLOW_JQ" -r '
+    if ! provenance="$(devflow_jq -r '
       if ((.promotion_provenance | type) != "string") or ((.promotion_provenance | length) == 0) then "unknown"
       elif .promotion_provenance == "shadow" then "shadow"
       elif .promotion_provenance == "park-calibration-post-shadow" then "postshadow"
@@ -1001,7 +1002,7 @@ synthesize_shadow_markers() {
         ;;
       preshadow) continue ;;
       nonshadow)
-        provenance_value="$("$DEVFLOW_JQ" -r '.promotion_provenance' "$next" 2>/dev/null)" || provenance_value="<unreadable>"
+        provenance_value="$(devflow_jq -r '.promotion_provenance' "$next" 2>/dev/null)" || provenance_value="<unreadable>"
         echo "::warning::efficiency-trace.sh --persist: $(basename "$next") carries unrecognized promotion_provenance value '$provenance_value' — treating it as a non-shadow promotion (no marker synthesized on $(basename "$iter")); an unrecognized value here can hide a genuine drop" >&2
         continue
         ;;
@@ -1017,7 +1018,7 @@ synthesize_shadow_markers() {
     # Merge the marker in via a temp file + mv (jq cannot edit in place; a direct
     # `> "$iter"` would truncate the source before jq reads it). A failed jq
     # leaves the original untouched with a breadcrumb — never a silent drop.
-    if jq_err="$("$DEVFLOW_JQ" "$marker_filter" "$iter" 2>&1 > "$iter.shadowtmp")"; then
+    if jq_err="$(devflow_jq "$marker_filter" "$iter" 2>&1 > "$iter.shadowtmp")"; then
       if mv_err="$(mv "$iter.shadowtmp" "$iter" 2>&1)"; then
         echo "$warning" >&2
       else
@@ -1141,7 +1142,7 @@ do_self_check() {
     # missing. An unfilled record is read from its file, so an unreadable one still warns below.
     input=("$iter"); filled=""
     if filled="$(fill_iter_record "$iter" "$WORKPAD_DIR" "$root" 2>/dev/null)"; then input=(); fi
-    if ! missing="$("$DEVFLOW_JQ" -r --arg fields "$ITER_EXPECTED_FIELDS" --arg synth_fields "$ITER_SYNTH_EXPECTED_FIELDS" \
+    if ! missing="$(devflow_jq -r --arg fields "$ITER_EXPECTED_FIELDS" --arg synth_fields "$ITER_SYNTH_EXPECTED_FIELDS" \
                       'if type == "object" then (if (.synthesized == true) then (($synth_fields | split(" ")) - keys)[] else (($fields | split(" ")) - keys)[] end) else "__non_object__" end' \
                       ${input[@]+"${input[@]}"} <<<"$filled" 2>/dev/null)"; then
       echo "::warning::devflow review-and-fix self-check: iter workpad '$(basename "$iter")' is unreadable or not valid JSON — cannot validate its fields" >&2
@@ -1159,7 +1160,7 @@ do_self_check() {
     # must name its unrecoverable status and reason. Type-guard each dereference;
     # malformed evidence must warn rather than abort jq and hide the violation.
     # An absent reference_reads already warned above. Keep jq errors visible.
-    if evidence_bad="$("$DEVFLOW_JQ" -r '
+    if evidence_bad="$(devflow_jq -r '
       if (.synthesized != true) then empty
       else
         (select(has("reference_reads"))
@@ -1179,7 +1180,7 @@ do_self_check() {
     # Producer-drop advisory (issue #501): provenance is conditional, so it does
     # not belong in ITER_EXPECTED_FIELDS. Validate it only on non-synthesized
     # promoted records and stay advisory for legacy data.
-    if provenance_state="$("$DEVFLOW_JQ" -r '
+    if provenance_state="$(devflow_jq -r '
       if (.synthesized == true) or (.loop_role != "promoted") then "skip"
       elif ((.promotion_provenance | type) != "string") or ((.promotion_provenance | length) == 0) then "unknown"
       elif (.promotion_provenance as $p | ["shadow", "park-calibration-post-shadow", "park-calibration-pre-shadow"] | index($p)) != null then "known"
@@ -1189,7 +1190,7 @@ do_self_check() {
         unknown)
           echo "::warning::devflow review-and-fix self-check: promoted iter workpad '$(basename "$iter")' has unreadable or absent promotion_provenance — legacy data and a producer drop are indistinguishable; verify the promotion handoff" >&2 ;;
         unrecognized)
-          provenance_value="$("$DEVFLOW_JQ" -r '.promotion_provenance' "$iter" 2>/dev/null)" || provenance_value="<unreadable>"
+          provenance_value="$(devflow_jq -r '.promotion_provenance' "$iter" 2>/dev/null)" || provenance_value="<unreadable>"
           echo "::warning::devflow review-and-fix self-check: promoted iter workpad '$(basename "$iter")' has unrecognized promotion_provenance '$provenance_value' — verify the promotion producer" >&2 ;;
       esac
     fi
@@ -1202,7 +1203,7 @@ do_self_check() {
     # exactly as before. The earlier `if !`/`continue` (the iter-field check above)
     # already warned about and skipped any unreadable/parse-failed file, so this
     # plain `if` only ever runs on a valid JSON object.
-    if shadow_missing="$("$DEVFLOW_JQ" -r --arg sfields "$SHADOW_SYNTH_EXPECTED_FIELDS" \
+    if shadow_missing="$(devflow_jq -r --arg sfields "$SHADOW_SYNTH_EXPECTED_FIELDS" \
                           'if ((.shadow | type) == "object") and (.shadow.shadow_synthesized == true) then (($sfields | split(" ")) - (.shadow | keys))[] else empty end' \
                           "$iter" 2>/dev/null)"; then
       shadow_missing="${shadow_missing//$'\r'/}"
@@ -1236,7 +1237,7 @@ do_self_check() {
     # recorded dispatch_mode as a bare string (__nonstr__ when null/non-string, so
     # it can never equal a valid file mode), the recorded value rendered for the
     # message, and the recorded dispatch_disposition (empty when absent/non-string).
-    if ! dc_meta="$("$DEVFLOW_JQ" -r '
+    if ! dc_meta="$(devflow_jq -r '
       if (type != "object") or (.source == "review") or (.synthesized == true) then empty
       else
         ( if (.loop_role != "promoted") then
@@ -1490,14 +1491,14 @@ persist_one() {
       # The newest bytes land, except that a malformed copy never replaces a durable
       # object, a copy without telemetry figures keeps the durable copy's, and a durable
       # copy that exists but cannot be read is left untouched.
-      if ! "$DEVFLOW_JQ" -e 'type == "object"' "$staged_iter" >/dev/null 2>&1; then
+      if ! devflow_jq -e 'type == "object"' "$staged_iter" >/dev/null 2>&1; then
         dur_rc=0; read_durable_blob "$root" "$ref" "$rel_iter" || dur_rc=$?
         if [ "$dur_rc" = 2 ]; then
           echo "::warning::efficiency-trace.sh --persist: staged iter workpad '${rel_iter}' is malformed JSON or a valid non-object and its durable copy on the telemetry branch could not be read; leaving the durable copy untouched" >&2
           rm -f "$staged_iter" 2>/dev/null || true
           continue
         fi
-        if [ "$dur_rc" = 0 ] && printf '%s' "$DURABLE_BLOB" | "$DEVFLOW_JQ" -e 'type == "object"' >/dev/null 2>&1; then
+        if [ "$dur_rc" = 0 ] && printf '%s' "$DURABLE_BLOB" | devflow_jq -e 'type == "object"' >/dev/null 2>&1; then
           echo "::warning::efficiency-trace.sh --persist: staged iter workpad '${rel_iter}' is malformed JSON or a valid non-object; leaving the durable object on the telemetry branch untouched" >&2
           rm -f "$staged_iter" 2>/dev/null || true
           continue
@@ -1505,7 +1506,7 @@ persist_one() {
         echo "::warning::efficiency-trace.sh --persist: staged iter workpad '${rel_iter}' is malformed JSON or a valid non-object; copied byte-verbatim and telemetry was not fabricated" >&2
         continue
       fi
-      if "$DEVFLOW_JQ" -e '.telemetry != null and .telemetry != "unavailable"' "$staged_iter" >/dev/null 2>&1; then
+      if devflow_jq -e '.telemetry != null and .telemetry != "unavailable"' "$staged_iter" >/dev/null 2>&1; then
         continue
       fi
       dur_rc=0; read_durable_blob "$root" "$ref" "$rel_iter" || dur_rc=$?
@@ -1516,15 +1517,15 @@ persist_one() {
       fi
       carried=""
       if [ "$dur_rc" = 0 ]; then
-        carried="$(printf '%s' "$DURABLE_BLOB" | "$DEVFLOW_JQ" -c 'if type == "object" and .telemetry != null and .telemetry != "unavailable" then .telemetry else empty end' 2>/dev/null)" || carried=""
+        carried="$(printf '%s' "$DURABLE_BLOB" | devflow_jq -c 'if type == "object" and .telemetry != null and .telemetry != "unavailable" then .telemetry else empty end' 2>/dev/null)" || carried=""
       fi
       if [ -z "$carried" ]; then
-        "$DEVFLOW_JQ" -e '.telemetry == "unavailable"' "$staged_iter" >/dev/null 2>&1 && continue
+        devflow_jq -e '.telemetry == "unavailable"' "$staged_iter" >/dev/null 2>&1 && continue
         carried='"unavailable"'
       fi
       stamp_tmp="${staged_iter}.telemetry-tmp"
       stamp_err=""
-      if stamp_err="$("$DEVFLOW_JQ" --argjson t "$carried" '. + {telemetry: $t}' "$staged_iter" 2>&1 > "$stamp_tmp")" && mv "$stamp_tmp" "$staged_iter"; then
+      if stamp_err="$(devflow_jq --argjson t "$carried" '. + {telemetry: $t}' "$staged_iter" 2>&1 > "$stamp_tmp")" && mv "$stamp_tmp" "$staged_iter"; then
         :
       else
         rm -f "$stamp_tmp" 2>/dev/null || true
@@ -1662,11 +1663,11 @@ persist_one() {
 # failed jq leaves the file untouched. $2 is the harness_cost JSON, $3 a display label.
 _floor_merge_staged() {
   local file="$1" hc="$2" label="$3" jq_err
-  if "$DEVFLOW_JQ" -e 'has("harness_cost")' "$file" >/dev/null 2>&1; then
+  if devflow_jq -e 'has("harness_cost")' "$file" >/dev/null 2>&1; then
     echo "prflow: efficiency-trace.sh --persist: harness cost floor: ${label} already carries harness_cost; left untouched" >&2
     return 0
   fi
-  if jq_err="$("$DEVFLOW_JQ" --argjson hc "$hc" '.harness_cost = $hc' "$file" 2>&1 > "$file.harnesstmp")"; then
+  if jq_err="$(devflow_jq --argjson hc "$hc" '.harness_cost = $hc' "$file" 2>&1 > "$file.harnesstmp")"; then
     if mv "$file.harnesstmp" "$file" 2>/dev/null; then
       echo "prflow: efficiency-trace.sh --persist: harness cost floor: attached harness_cost to ${label}" >&2
     else
@@ -1691,7 +1692,7 @@ apply_harness_floor() {
   # Validate the operand is a JSON OBJECT — a malformed value draws one breadcrumb and
   # no floor write (AC3). Never feed an unvalidated env value into a jq --argjson, which
   # would abort the helper under set -e.
-  if ! printf '%s' "$DEVFLOW_EXECUTION_COST" | "$DEVFLOW_JQ" -e 'type == "object"' >/dev/null 2>&1; then
+  if ! printf '%s' "$DEVFLOW_EXECUTION_COST" | devflow_jq -e 'type == "object"' >/dev/null 2>&1; then
     echo "::warning::efficiency-trace.sh --persist: harness cost floor: DEVFLOW_EXECUTION_COST is not a JSON object; no floor write this run" >&2
     return 0
   fi
@@ -1706,7 +1707,7 @@ apply_harness_floor() {
   # engine_version: the .version of plugin.json resolved BESIDE this helper — null with a
   # breadcrumb when unreadable (AC4), never a fabricated value.
   local plugin_json="$HERE/../.claude-plugin/plugin.json" ev=""
-  if [ -f "$plugin_json" ] && ev="$("$DEVFLOW_JQ" -r 'if (.version | type) == "string" then .version else empty end' "$plugin_json" 2>/dev/null)" && [ -n "$ev" ]; then
+  if [ -f "$plugin_json" ] && ev="$(devflow_jq -r 'if (.version | type) == "string" then .version else empty end' "$plugin_json" 2>/dev/null)" && [ -n "$ev" ]; then
     :
   else
     ev=""
@@ -1721,7 +1722,7 @@ apply_harness_floor() {
   # below constructs a fresh object naming each field, so the marker key is never
   # copied into harness_cost regardless of the input shape.
   local cost_source="execution-file" scope="whole-job" marker_class
-  marker_class="$(printf '%s' "$DEVFLOW_EXECUTION_COST" | "$DEVFLOW_JQ" -r \
+  marker_class="$(printf '%s' "$DEVFLOW_EXECUTION_COST" | devflow_jq -r \
     'if (has("__cost_source_marker") | not) then "absent"
      elif .__cost_source_marker == "native-session" then "native"
      else "other" end' 2>/dev/null)"
@@ -1733,7 +1734,7 @@ apply_harness_floor() {
   # Build harness_cost (AC4 — EXACTLY these fields): metadata plus the reader's figures
   # spread in. workflow/command are null when their env is empty (unknown-is-not-zero).
   local harness_cost
-  if ! harness_cost="$(printf '%s' "$DEVFLOW_EXECUTION_COST" | "$DEVFLOW_JQ" -c \
+  if ! harness_cost="$(printf '%s' "$DEVFLOW_EXECUTION_COST" | devflow_jq -c \
         --arg ev "$ev" \
         --arg wf "${GITHUB_WORKFLOW_REF:-}" \
         --arg cmd "${DEVFLOW_COMMAND_CLASS:-}" \
@@ -1779,12 +1780,12 @@ apply_harness_floor() {
     base="$(basename "$rel")"
     blob="$(devflow_telemetry_show_blob "$root" "$ref" "$rel")" || continue
     [ -n "$blob" ] || continue
-    if printf '%s' "$blob" | "$DEVFLOW_JQ" -e 'has("harness_cost")' >/dev/null 2>&1; then
+    if printf '%s' "$blob" | devflow_jq -e 'has("harness_cost")' >/dev/null 2>&1; then
       echo "prflow: efficiency-trace.sh --persist: harness cost floor: record ${rel} already carries harness_cost; leaving it untouched (backstop re-run no-op)" >&2
       return 0
     fi
     mkdir -p "$eff_dir" 2>/dev/null || true
-    if printf '%s' "$blob" | "$DEVFLOW_JQ" --argjson hc "$harness_cost" '.harness_cost = $hc' > "${eff_dir}/${base}" 2>/dev/null; then
+    if printf '%s' "$blob" | devflow_jq --argjson hc "$harness_cost" '.harness_cost = $hc' > "${eff_dir}/${base}" 2>/dev/null; then
       echo "prflow: efficiency-trace.sh --persist: harness cost floor: attached harness_cost to already-persisted record ${rel}" >&2
     else
       echo "::warning::efficiency-trace.sh --persist: harness cost floor: could not merge harness_cost into ${rel}; no floor write" >&2
@@ -1829,7 +1830,7 @@ apply_harness_floor() {
   # source:null (no mode's derivation ran — outside both mode segments); synthesized:true
   # + source:null + harness_cost.cost_source is what distinguishes a cost-only skeleton
   # from a #381 commit-reconstructed record (AC6).
-  if skel="$("$DEVFLOW_JQ" -n --arg slug "$slug" --arg ga "$generated_at" --argjson hc "$harness_cost" \
+  if skel="$(devflow_jq -n --arg slug "$slug" --arg ga "$generated_at" --argjson hc "$harness_cost" \
         '{schema_version: 1, slug: $slug, generated_at: $ga, source: null,
           synthesized: true, per_iteration: [], telemetry: [],
           harness_cost: $hc}' 2>/dev/null)" && printf '%s\n' "$skel" > "${eff_dir}/${slug}-${ident}.json"; then
@@ -1877,11 +1878,11 @@ apply_harness_floor() {
 # Add the denial record (add-if-absent) to an in-STAGING record file $1, via temp+mv.
 _denial_merge_staged() {
   local file="$1" dr="$2" label="$3" jq_err
-  if "$DEVFLOW_JQ" -e 'has("permission_denials")' "$file" >/dev/null 2>&1; then
+  if devflow_jq -e 'has("permission_denials")' "$file" >/dev/null 2>&1; then
     echo "prflow: efficiency-trace.sh --persist: denial floor: ${label} already carries permission_denials; left untouched" >&2
     return 0
   fi
-  if jq_err="$("$DEVFLOW_JQ" --argjson dr "$dr" '.permission_denials = $dr' "$file" 2>&1 > "$file.denialtmp")"; then
+  if jq_err="$(devflow_jq --argjson dr "$dr" '.permission_denials = $dr' "$file" 2>&1 > "$file.denialtmp")"; then
     if mv "$file.denialtmp" "$file" 2>/dev/null; then
       echo "prflow: efficiency-trace.sh --persist: denial floor: attached permission_denials to ${label}" >&2
     else
@@ -1906,7 +1907,7 @@ apply_denial_floor() {
   fi
   # Validate the operand is a JSON OBJECT — never feed an unvalidated env value to
   # --argjson (which would abort under set -e). A malformed value → one breadcrumb, no write.
-  if ! printf '%s' "$DEVFLOW_DENIAL_RECORD" | "$DEVFLOW_JQ" -e 'type == "object"' >/dev/null 2>&1; then
+  if ! printf '%s' "$DEVFLOW_DENIAL_RECORD" | devflow_jq -e 'type == "object"' >/dev/null 2>&1; then
     echo "::warning::efficiency-trace.sh --persist: denial floor: DEVFLOW_DENIAL_RECORD is not a JSON object; no floor write this run" >&2
     return 0
   fi
@@ -1933,12 +1934,12 @@ apply_denial_floor() {
     base="$(basename "$rel")"
     blob="$(devflow_telemetry_show_blob "$root" "$ref" "$rel")" || continue
     [ -n "$blob" ] || continue
-    if printf '%s' "$blob" | "$DEVFLOW_JQ" -e 'has("permission_denials")' >/dev/null 2>&1; then
+    if printf '%s' "$blob" | devflow_jq -e 'has("permission_denials")' >/dev/null 2>&1; then
       echo "prflow: efficiency-trace.sh --persist: denial floor: record ${rel} already carries permission_denials; leaving it untouched (backstop re-run no-op)" >&2
       return 0
     fi
     mkdir -p "$eff_dir" 2>/dev/null || true
-    if printf '%s' "$blob" | "$DEVFLOW_JQ" --argjson dr "$dr" '.permission_denials = $dr' > "${eff_dir}/${base}" 2>/dev/null; then
+    if printf '%s' "$blob" | devflow_jq --argjson dr "$dr" '.permission_denials = $dr' > "${eff_dir}/${base}" 2>/dev/null; then
       echo "prflow: efficiency-trace.sh --persist: denial floor: attached permission_denials to already-persisted record ${rel}" >&2
     else
       echo "::warning::efficiency-trace.sh --persist: denial floor: could not merge permission_denials into ${rel}; no floor write" >&2
@@ -1986,7 +1987,7 @@ apply_denial_floor() {
   # Same distinguishing marks as the cost skeleton — source:null (no mode's derivation
   # ran), synthesized:true — so a reader tells a floor skeleton from a #381
   # commit-reconstructed record; here the carried key is permission_denials, not harness_cost.
-  if skel="$("$DEVFLOW_JQ" -n --arg slug "$slug" --arg ga "$generated_at" --argjson dr "$dr" \
+  if skel="$(devflow_jq -n --arg slug "$slug" --arg ga "$generated_at" --argjson dr "$dr" \
         '{schema_version: 1, slug: $slug, generated_at: $ga, source: null,
           synthesized: true, per_iteration: [], telemetry: [],
           permission_denials: $dr}' 2>/dev/null)" && printf '%s\n' "$skel" > "${eff_dir}/${slug}-${ident}.json"; then
@@ -2020,11 +2021,11 @@ apply_denial_floor() {
 # coupled pins this change does not own.
 _floor_merge_key_staged() {
   local file="$1" key="$2" val="$3" label="$4" floor="$5" jq_err
-  if "$DEVFLOW_JQ" -e --arg k "$key" 'has($k)' "$file" >/dev/null 2>&1; then
+  if devflow_jq -e --arg k "$key" 'has($k)' "$file" >/dev/null 2>&1; then
     echo "prflow: efficiency-trace.sh --persist: ${floor}: ${label} already carries ${key}; left untouched" >&2
     return 0
   fi
-  if jq_err="$("$DEVFLOW_JQ" --arg k "$key" --argjson v "$val" '.[$k] = $v' "$file" 2>&1 > "$file.keytmp")"; then
+  if jq_err="$(devflow_jq --arg k "$key" --argjson v "$val" '.[$k] = $v' "$file" 2>&1 > "$file.keytmp")"; then
     if mv "$file.keytmp" "$file" 2>/dev/null; then
       echo "prflow: efficiency-trace.sh --persist: ${floor}: attached ${key} to ${label}" >&2
     else
@@ -2089,7 +2090,7 @@ _prior_implement_record_count() {
     # a slug signal overcounts review-and-fix runs on issue-named branches as implement and
     # a source signal misclassifies implement records as other (census in
     # docs/internal/improvement-loops/runtime-evaluations.md).
-    _class="$(printf '%s' "$blob" | "$DEVFLOW_JQ" -r '
+    _class="$(printf '%s' "$blob" | devflow_jq -r '
         if (.harness_cost.command? // null) == "implement" then "implement"
         elif (.harness_cost.command? // null) != null then "other"
         elif (.run_profile.issue_number? // null) != null then "implement"
@@ -2123,7 +2124,7 @@ apply_run_profile_floor() {
   if [ -z "$profile" ]; then
     echo "::warning::efficiency-trace.sh --persist: run-profile floor: no DEVFLOW_RUN_PROFILE this run; the workpad-sourced fields are recorded as unestablished and the rest of run_profile still lands" >&2
     profile='{}'
-  elif ! printf '%s' "$profile" | "$DEVFLOW_JQ" -e 'type == "object"' >/dev/null 2>&1; then
+  elif ! printf '%s' "$profile" | devflow_jq -e 'type == "object"' >/dev/null 2>&1; then
     echo "::warning::efficiency-trace.sh --persist: run-profile floor: DEVFLOW_RUN_PROFILE is not a JSON object; the workpad-sourced fields are recorded as unestablished and the rest of run_profile still lands" >&2
     profile='{}'
   fi
@@ -2148,7 +2149,7 @@ apply_run_profile_floor() {
     *) prior_json="$prior" ;;
   esac
   local run_profile
-  if ! run_profile="$(printf '%s' "$profile" | "$DEVFLOW_JQ" -c \
+  if ! run_profile="$(printf '%s' "$profile" | devflow_jq -c \
         --argjson prior "$prior_json" \
         --argjson issue "$issue_json" \
         --arg outcome "${DEVFLOW_ENGINE_OUTCOME:-}" \
@@ -2181,12 +2182,12 @@ apply_run_profile_floor() {
       echo "::warning::efficiency-trace.sh --persist: run-profile floor: could not read ${rel} from the telemetry branch (unreadable or empty blob); trying the next record for this run-id" >&2
       continue
     fi
-    if printf '%s' "$blob" | "$DEVFLOW_JQ" -e 'has("run_profile")' >/dev/null 2>&1; then
+    if printf '%s' "$blob" | devflow_jq -e 'has("run_profile")' >/dev/null 2>&1; then
       echo "prflow: efficiency-trace.sh --persist: run-profile floor: record ${rel} already carries run_profile; leaving it untouched (backstop re-run no-op)" >&2
       return 0
     fi
     mkdir -p "$eff_dir" 2>/dev/null || true
-    if printf '%s' "$blob" | "$DEVFLOW_JQ" --argjson rp "$run_profile" '.run_profile = $rp' > "${eff_dir}/${base}" 2>/dev/null; then
+    if printf '%s' "$blob" | devflow_jq --argjson rp "$run_profile" '.run_profile = $rp' > "${eff_dir}/${base}" 2>/dev/null; then
       echo "prflow: efficiency-trace.sh --persist: run-profile floor: attached run_profile to already-persisted record ${rel}" >&2
     else
       echo "::warning::efficiency-trace.sh --persist: run-profile floor: could not merge run_profile into ${rel}; no floor write" >&2
@@ -2216,7 +2217,7 @@ apply_run_profile_floor() {
   fi
   generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$eff_dir" 2>/dev/null || true
-  if skel="$("$DEVFLOW_JQ" -n --arg slug "$slug" --arg ga "$generated_at" --argjson rp "$run_profile" \
+  if skel="$(devflow_jq -n --arg slug "$slug" --arg ga "$generated_at" --argjson rp "$run_profile" \
         '{schema_version: 1, slug: $slug, generated_at: $ga, source: null,
           synthesized: true, per_iteration: [], telemetry: [],
           run_profile: $rp}' 2>/dev/null)" && printf '%s\n' "$skel" > "${eff_dir}/${slug}-${ident}.json"; then
@@ -2274,7 +2275,7 @@ apply_pr_less_issue_floor() {
   fi
   generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$eff_dir" 2>/dev/null || true
-  if rec="$("$DEVFLOW_JQ" -n --arg slug "$slug" --arg ga "$generated_at" \
+  if rec="$(devflow_jq -n --arg slug "$slug" --arg ga "$generated_at" \
         --argjson issue "$issue" --arg reason "${DEVFLOW_NO_PR_REASON:-}" \
         '{schema_version: 1, slug: $slug, generated_at: $ga, source: null,
           synthesized: true, per_iteration: [], telemetry: [],
