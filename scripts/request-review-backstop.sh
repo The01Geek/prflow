@@ -150,7 +150,7 @@ fi
 #    (DEVFLOW_APP_ID unset) that skips the network call entirely. It sits after
 #    the disabled/unscoped guards so those keep their more-specific reasons.
 if [ "$APP_TOKEN_PRESENT" != "true" ]; then
-  echo "request-review-backstop: no App token available (DEVFLOW_APP_ID unset / mint skipped) — a GITHUB_TOKEN-authored comment cannot re-trigger the review workflow; degrading to the dead-end flip." >&2
+  echo "request-review-backstop: no App token available (DEVFLOW_APP_ID unset / mint skipped or failed) — a GITHUB_TOKEN-authored comment cannot re-trigger the review workflow; degrading to the dead-end flip." >&2
   emit no-fire no-app-token
 fi
 

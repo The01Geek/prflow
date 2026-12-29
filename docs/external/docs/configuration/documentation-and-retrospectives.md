@@ -38,7 +38,7 @@ The shipped `devflow-retrospective.yml` workflow runs the same loop on a weekly 
   | --- | --- | --- | --- | --- |
   | `prflow_retrospective.min_occurrences` | Positive integer | `2` | Higher values require more repetition before filing. | `"min_occurrences": 2` |
   | `prflow_retrospective.cooldown_days` | Nonnegative integer | `3` | Limits repeat filing for a recent open issue. | `"cooldown_days": 3` |
-  | `prflow_retrospective.max_issues_per_run` | Nonnegative integer | `3` | Caps new retrospective issues per run. | `"max_issues_per_run": 3` |
+  | `prflow_retrospective.max_issues_per_run` | Nonnegative integer | `3` | Caps the issues and comments a run posts. | `"max_issues_per_run": 3` |
   | `prflow_retrospective.max_open_issues` | Nonnegative integer | `10` | Limits the total number of open retrospective issues unless a previously fixed pattern has recurred. | `"max_open_issues": 10` |
   | `prflow_retrospective.max_open_per_category` | Nonnegative integer | `2` | Limits the number of open retrospective issues in one category. | `"max_open_per_category": 2` |
   | `prflow_retrospective.max_prs_per_run` | Positive integer | `500` | Soft cap on scanned pull requests. | `"max_prs_per_run": 500` |
@@ -84,6 +84,6 @@ The shipped `devflow-retrospective.yml` workflow runs the same loop on a weekly 
 }
 ```
 
-Expected result: the documentation pass writes developer docs under `docs/internal/`, public docs under `docs/external/` and release notes into `docs/external/release-notes.md`, labels the issue `Documented` when it finishes, files deferred work as issues labeled `PRFlow` and `Deferred`, and a weekly retrospective run files at most three issues.
+Expected result: the documentation pass writes developer docs under `docs/internal/`, public docs under `docs/external/` and release notes into `docs/external/release-notes.md`, labels the issue `Documented` when it finishes, files deferred work as issues labeled `PRFlow` and `Deferred`, and a weekly retrospective run posts at most three findings, new issues and comments on open ones together.
 
 To change how the documentation pass writes, rather than where it writes, use a [prompt extension](/docs/configuration/skill-extensions) for `docs`.

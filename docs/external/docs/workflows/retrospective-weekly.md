@@ -1,11 +1,11 @@
 ---
 title: "Weekly Retrospective"
-description: "Turn recurring delivery problems from merged pull requests into a small number of issues for human triage."
+description: "Turn recurring delivery problems from merged pull requests into a small number of proposals for human triage."
 ---
 
 Use this workflow when you want PRFlow to learn from what it already shipped.
 
-It reads recently merged pull requests, records what went well or badly, looks for patterns that repeat and proposes a bounded number of GitHub issues for a human to triage. It never edits product code and never merges anything.
+It reads recently merged pull requests, records what went well or badly, looks for patterns that repeat and proposes a bounded number of improvements, as GitHub issues or comments on open ones, for a human to triage. It never edits product code and never merges anything.
 
 ## Run It
 
@@ -21,12 +21,12 @@ It reads recently merged pull requests, records what went well or badly, looks f
     The checks include a clean working tree and an authenticated GitHub CLI.
   </Step>
   <Step title="Read the report and triage">
-    The run prints its full report and lists every issue it filed. Everything after that is yours to decide.
+    The run prints its full report and lists the issues it filed or commented on. Everything after that is yours to decide.
   </Step>
 </Steps>
 
 <Warning>
-  This workflow requires a clean working tree (changes under `.prflow/learnings/` are ignored), runs on the branch that is checked out, writes learning records to the telemetry branch and creates GitHub issues. Commit or stash your work before running it. Any other change in `git status` stops the run rather than proceeding.
+  This workflow requires a clean working tree (changes under `.prflow/learnings/` are ignored), runs on the branch that is checked out, writes learning records to the telemetry branch, creates GitHub issues and can comment on open ones, including issues that people filed. Commit or stash your work before running it. Any other change in `git status` stops the run rather than proceeding.
 </Warning>
 
 ### What You Get Back
@@ -45,7 +45,7 @@ analyzed: 4
 skipped: 0
 ```
 
-Below that, sections appear only when they have content: the patterns found this run, patterns that regressed after being fixed, the filing queue, patterns a cap withheld, the scan-window notes, issues filed, patterns skipped by cooldown and any blockers.
+Below that, the report shows the issues filed or commented on and the filing queue. It can also show, for example, the patterns found this run, patterns that regressed after being fixed, patterns a cap withheld, the scan-window notes, patterns skipped by cooldown and any blockers.
 
 <Note>
   The report still carries the product's former name in its heading. It is the same report.
@@ -74,7 +74,7 @@ A learning loop that files freely produces a backlog nobody reads. Five settings
 | Setting | Default | Limits |
 | --- | --- | --- |
 | `prflow_retrospective.min_occurrences` | 2 | How often a pattern must recur before it can be filed at all. |
-| `prflow_retrospective.max_issues_per_run` | 3 | Issues filed in one run. |
+| `prflow_retrospective.max_issues_per_run` | 3 | Issues and comments posted in one run. |
 | `prflow_retrospective.max_open_issues` | 10 | Open retrospective issues in total. |
 | `prflow_retrospective.max_open_per_category` | 2 | Open retrospective issues in one category. |
 | `prflow_retrospective.cooldown_days` | 3 | How long before the same pattern can be filed again. |
@@ -83,7 +83,13 @@ A run audits and files a pattern only when at least one of its occurrences merge
 
 A pattern with missing evidence is withheld rather than filed on a guess, and the report names which cap withheld what, so a withheld pattern is visible rather than silently dropped.
 
-When the run recognizes that a finding repeats a change one of the retrospective's open issues already proposes, it posts the finding as a recurrence comment on that issue instead of filing it again. When it recognizes a repeat of a change one of its issues proposed and you closed as not planned, the new issue's description opens with a link to that earlier issue, so you can reverse your decision or close the new issue. The caps above apply to both.
+Before it files a finding, the run is instructed to check the pull requests the finding cites and to search your open and closed issues, including the ones people filed by hand. These checks can change what you receive:
+
+- **A comment instead of a new issue.** A finding about the same problem as an open issue can arrive as a comment on that issue. The run can comment on an issue that a person filed without changing its labels.
+- **A link to your earlier decision.** The description of a new issue can open with a link to an issue you closed as not planned, so you can reverse your decision or close the new issue.
+- **No issue at all.** The run can drop a finding, for example one that repeats a closed issue with no newer evidence. The report names each finding these checks dropped and the reason.
+
+The three `max_` limits above apply to comments as well as new issues.
 
 Each filed issue proposes the smallest change that could stop the problem happening again. The run is instructed not to propose a change to a file your repository does not maintain itself, such as PRFlow's vendored copy under `.prflow/vendor/prflow/`, a file PRFlow's install or init overwrites without keeping your edits (for example `.prflow/config.schema.json`), or an installed file whose local edit PRFlow's install check refuses until you re-run the installer; when it is unsure, it treats the file as yours. When a failure comes from PRFlow, the run proposes a change to your own setup that avoids it, for example a configuration key or a skill extension, or drops that part of the pattern and names it, with the reason, in the run's report, filing nothing for a pattern with no part left.
 

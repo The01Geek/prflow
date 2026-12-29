@@ -6,9 +6,9 @@
 #
 # Invoked as a bare granted path with a fixed LITERAL subcommand token; it reads inputs
 # from fixed .prflow/** files (mostly .prflow/tmp/**, plus .prflow/learnings/overrides.json
-# for the open-filed counts and the duplicate-check list, whose subcommand also reads issue
-# titles from GitHub), calls the owning library function with all shell work done
-# internally, writes the function's stdout bytes to a fixed output file (except
+# for the open-filed counts and the duplicate-check list; some subcommands, for example
+# select-findings, also read from GitHub), calls the owning library function with all
+# shell work done internally, writes the function's stdout bytes to a fixed output file (except
 # audit-dispatch-ok, a pure predicate whose caller reads only the exit status), and
 # propagates the function's exact exit status (duplicate-check-list exits from its own
 # checks). Only `learnings-persist [--report]` and

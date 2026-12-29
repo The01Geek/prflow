@@ -11,7 +11,7 @@
 
 ## Move the branch (before step 5)
 
-When you decided a name, the final record has `outcome=proceed` and a non-numeric `selected_pr`, and `git branch --show-current` prints a branch that does not follow the rule (a `-r<N>` suffix the helper added to the decided name follows it), run `git ls-remote --exit-code origin refs/heads/<name>` with the decided name; on exit 2, run `git checkout -b <name>`. Any other exit, or a failed checkout, is a failed move: stay where you are.
+When you decided a name, the final record has `outcome=proceed` and a non-numeric `selected_pr`, and `git branch --show-current` prints a branch that does not follow the rule (a `-r<N>` suffix the helper added to the decided name follows it), run `git ls-remote --exit-code origin refs/heads/<name>` with the decided name; on exit 2, run `git checkout --no-track -b <name>`. Any other exit, or a failed checkout, is a failed move: stay where you are.
 
 ## Record (step 5)
 

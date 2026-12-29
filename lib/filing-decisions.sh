@@ -136,15 +136,14 @@ devflow_liveness_warning() {
 
 # devflow_duplicate_check_list <overrides-path> <repo> <titles-file>
 #
-# Prints the list Stage B's duplicate check reads: one element per meta-issue
+# Prints the list Stage B's issue check reads: one element per meta-issue
 # entry in <repo> whose reconciled state is `filed` or `declined` NOT_PLANNED,
 # shaped {number, key, category, state: "open"|"declined", title?}. The title
 # comes from <titles-file>, a JSON array of {number, title}; an entry it gives
 # no string title carries no `title` key.
 #
 # Prints nothing and returns 1 when an operand is missing, empty or unreadable, or
-# jq cannot read one:
-# a partial list reads as "no earlier issue proposes this change".
+# jq cannot read one: a partial list would pass as a complete one.
 devflow_duplicate_check_list() {
     local ov="${1:-}" repo="${2:-}" titles="${3:-}" _dc_out
     if [ ! -s "$ov" ] || [ ! -r "$ov" ] || [ -z "$repo" ] || [ -z "$titles" ] || [ ! -r "$titles" ]; then
@@ -177,11 +176,11 @@ devflow_duplicate_check_list() {
 # `--full` view carries neither, so without this join those two reads render
 # nothing on every pattern.
 #
-#   filed:    ["<slug>", ...]              — slugs an issue was filed for
+#   filed:    ["<slug>", ...]              — slugs a finding was posted for
 #   withheld: [{"tag": "<slug>", "cap": "<cap>"}, ...]
 #
-# Every pattern carries an outcome (issue #788 AC): `issue filed`, `not filed`,
-# or — for a withheld one — `withheld_by` alone, because the renderer already
+# Every pattern carries an outcome (issue #788 AC): `issue filed or commented on`,
+# `not filed`, or — for a withheld one — `withheld_by` alone, because the renderer already
 # prints "withheld by `<cap>`" from that field and a `filing_outcome` of
 # "withheld" beside it would render the word twice on the same line.
 #
@@ -208,7 +207,7 @@ devflow_annotate_patterns() {
             . as $p
             | ($p.tag // $p.slug // "") as $k
             | $p
-            + (if ($filed | index($k)) then {filing_outcome: "issue filed"}
+            + (if ($filed | index($k)) then {filing_outcome: "issue filed or commented on"}
                elif ($wmap[$k] // "") != "" then {withheld_by: $wmap[$k]}
                else {filing_outcome: "not filed"} end)
           )' "$patterns_file")" || {

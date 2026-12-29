@@ -188,6 +188,7 @@
 #
 # Usage: post-review-verdict.sh PR_NUMBER VERDICT BODY_FILE HEAD_SHA [PROGRESS_MARKER] [RUN_ROOT]
 set -uo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 # gh + jq: resolved once via the single-source execution-verified resolvers; an explicit
 # DEVFLOW_GH/DEVFLOW_JQ still wins, so test stubs are untouched. Both sources are guarded
 # so a partially-copied deploy degrades to the bare binary with a breadcrumb rather than
@@ -406,7 +407,7 @@ _prv_find_progress() {
   # The comparison collapses a CR run before LF as `workpad.py patch` does (_canonicalize_body),
   # then filters both sides as the post does; dropping either can make a comment that holds the
   # report read as not holding it.
-  if ! target="$(printf '%s' "$raw" | "$DEVFLOW_JQ" -rs --arg m "$PROGRESS_MARKER" --rawfile f "$BODY_FILE" \
+  if ! target="$(printf '%s' "$raw" | devflow_jq -rs --arg m "$PROGRESS_MARKER" --rawfile f "$BODY_FILE" \
                      'def norm: gsub("\r+\n"; "\n") as $body | '"$PRV_JQ_LINES"';
                       add | map(select(((.body // "") | type == "string") and ((.body // "") | startswith($m)))) | last
                       | if . == null then ""
@@ -450,7 +451,7 @@ PRV_JQ_BODY='{event:$event, body: ($marker + "\n" + '"$PRV_JQ_LINES"')}'
 # captures both jq's stderr (a broken/missing DEVFLOW_JQ, an unreadable rawfile) and gh's;
 # discard the group's stdout (gh's response). Under `set -o pipefail` a jq OR a gh failure
 # surfaces as a non-zero pipeline status.
-REVIEW_ERR="$( { "$DEVFLOW_JQ" -n --arg event "$EVENT" --arg marker "$MARKER" "${PRV_BODY_ARG[@]}" "$PRV_JQ_BODY" \
+REVIEW_ERR="$( { devflow_jq -n --arg event "$EVENT" --arg marker "$MARKER" "${PRV_BODY_ARG[@]}" "$PRV_JQ_BODY" \
                  | "$DEVFLOW_GH" api -X POST "repos/{owner}/{repo}/pulls/$PR_NUMBER/reviews" --input - ; } 2>&1 1>/dev/null)"
 REVIEW_RC=$?
 
@@ -480,13 +481,13 @@ _prv_stamp_progress() {
   # Rewrite: keep line 1 (the run key), put the marker on line 2, then either (holding the
   # report) every other line verbatim, less a marker line already sitting at line 2 so a re-post
   # does not accumulate two of them, or (not holding it) the report lines the post just sent.
-  # Related: `scripts/workpad.py`'s `_merge_leading_markers` re-inserts these same two leading
+  # Related: `scripts/workpad_body.py`'s `_merge_leading_markers` re-inserts these same two leading
   # marker lines after a full-body rewrite. It agrees with this stamp only on the POSITIONS —
   # run key line 1, verdict line 2; its matching and precedence rules differ, so a change to
   # either position must be made in both.
   # One jq pass prints whether it ticked a row (output line 1), then the request body (line 2):
   # the NOTE below is printed unless that answer is `true`.
-  if ! out="$("$DEVFLOW_JQ" -nc --arg marker "$MARKER" --argjson b "$bjson" --argjson holds "$_PRV_PC_HOLDS" \
+  if ! out="$(devflow_jq -nc --arg marker "$MARKER" --argjson b "$bjson" --argjson holds "$_PRV_PC_HOLDS" \
                 "${PRV_BODY_ARG[@]}" \
                 '$b | split("\n")
                  | (if ($holds != true) then (.[0:1] + [$marker] + ('"$PRV_JQ_LINES"' | split("\n")))
@@ -536,7 +537,7 @@ fi
 # REST, per CLAUDE.md's rule that GitHub writes go through `gh api` and never through
 # GraphQL-resolving porcelain. `gh pr comment` targets the pull request's issue-comment
 # thread, which is exactly this endpoint.
-COMMENT_ERR="$( { "$DEVFLOW_JQ" -n --arg marker "$MARKER" "${PRV_BODY_ARG[@]}" \
+COMMENT_ERR="$( { devflow_jq -n --arg marker "$MARKER" "${PRV_BODY_ARG[@]}" \
                   '{body: ($marker + "\n" + '"$PRV_JQ_LINES"')}' \
                   | "$DEVFLOW_GH" api -X POST "repos/{owner}/{repo}/issues/$PR_NUMBER/comments" --input - ; } 2>&1 1>/dev/null)"
 COMMENT_RC=$?

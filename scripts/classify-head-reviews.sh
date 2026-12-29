@@ -108,6 +108,7 @@
 #   HEAD_SHA        the reviewed head SHA the reviews are scoped to.
 #   REVIEWER_LOGIN  the login of the run's own reviewer identity (`.user.login`).
 set -u
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the single-source resolver (execution-verified); an
 # explicit DEVFLOW_JQ still wins, so test stubs are untouched.
@@ -211,10 +212,10 @@ _CHR_PROG='
 
 _CHR_OUT=""
 if [ "$_CHR_SRC" = "-" ]; then
-  _CHR_OUT="$("$DEVFLOW_JQ" -r -L "$_CHR_LIB" --arg head "$HEAD" --arg login "$LOGIN" "$_CHR_PROG" 2>/dev/null)" \
+  _CHR_OUT="$(devflow_jq -r -L "$_CHR_LIB" --arg head "$HEAD" --arg login "$LOGIN" "$_CHR_PROG" 2>/dev/null)" \
     || { echo "unestablished payload-unparseable"; exit 0; }
 else
-  _CHR_OUT="$("$DEVFLOW_JQ" -r -L "$_CHR_LIB" --arg head "$HEAD" --arg login "$LOGIN" "$_CHR_PROG" "$_CHR_SRC" 2>/dev/null)" \
+  _CHR_OUT="$(devflow_jq -r -L "$_CHR_LIB" --arg head "$HEAD" --arg login "$LOGIN" "$_CHR_PROG" "$_CHR_SRC" 2>/dev/null)" \
     || { echo "unestablished payload-unparseable"; exit 0; }
 fi
 

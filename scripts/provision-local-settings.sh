@@ -48,6 +48,7 @@
 #      existing file is left BYTE-FOR-BYTE UNCHANGED and a specific `devflow-settings:`
 #      breadcrumb names the cause.
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the resolver sourced from the sibling lib/ directory (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -63,7 +64,7 @@ TARGET_ROOT="${1:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 SETTINGS_DIR="$TARGET_ROOT/.claude"
 SETTINGS="$SETTINGS_DIR/settings.json"
 
-if ! "$DEVFLOW_JQ" --version >/dev/null 2>&1; then
+if ! devflow_jq --version >/dev/null 2>&1; then
   warn "no usable jq (missing or not executable); cannot provision $SETTINGS (install jq, or set DEVFLOW_JQ to a working jq/jq.exe, then re-run /prflow:init)."
   exit 2
 fi
@@ -82,7 +83,7 @@ if ! IDENTITY_JSON="$(python3 "$DEVFLOW_LIB_DIR/plugin_identity.py" --json 2>/de
   warn "the accepted plugin/marketplace identifier set could not be established from lib/plugin-identity.json + .claude-plugin/plugin.json (run 'python3 $DEVFLOW_LIB_DIR/plugin_identity.py --json' to see why); left $SETTINGS unchanged and provisioned nothing."
   exit 2
 fi
-MK="$(printf '%s' "$IDENTITY_JSON" | "$DEVFLOW_JQ" -r .marketplace_canonical)" || MK=""
+MK="$(printf '%s' "$IDENTITY_JSON" | devflow_jq -r .marketplace_canonical)" || MK=""
 MK="${MK//$'\r'/}"
 [ -n "$MK" ] || warn "could not derive the marketplace name from the resolved plugin identity; the auto-update line cannot be evaluated."
 
@@ -92,7 +93,7 @@ MK="${MK//$'\r'/}"
 # and no env var is written — see the NOTE in the header.
 # `if !` so a jq failure here fails CLOSED instead of leaving DEFAULTS empty and
 # feeding `--argjson defaults ""` into the guard below.
-if ! DEFAULTS="$(printf '%s' "$IDENTITY_JSON" | "$DEVFLOW_JQ" '
+if ! DEFAULTS="$(printf '%s' "$IDENTITY_JSON" | devflow_jq '
   {
     extraKnownMarketplaces: {
       (.marketplace_canonical): {
@@ -135,7 +136,7 @@ elif [ -e "$USER_SETTINGS" ]; then
           # bare assignment would mask the exit status and read USER_GUARD empty.
           # Output is "<user entry as JSON> <verdict>"; the verdict is split off by the last space,
           # so it keeps any CR a native jq.exe appends and compares exactly as a bare verdict would.
-          if ! USER_GUARD="$(printf '%s' "$user_content" | "$DEVFLOW_JQ" -r \
+          if ! USER_GUARD="$(printf '%s' "$user_content" | devflow_jq -r \
                --argjson defaults "$DEFAULTS" --argjson id "$IDENTITY_JSON" '
                ($id.marketplace_canonical) as $mk
                | (.extraKnownMarketplaces[$mk]) as $u
@@ -153,7 +154,7 @@ elif [ -e "$USER_SETTINGS" ]; then
                esac
                USER_VERDICT="${USER_GUARD##* }"; USER_ENTRY="${USER_GUARD% *}"; [ "$USER_VERDICT" = conflict ]; then
             log "user-scope $USER_SETTINGS already registers the \"$MK\" marketplace against a different source; NOT writing the project extraKnownMarketplaces entry (a project entry would shadow it), provisioning only enabledPlugins."
-            if ! DEFAULTS="$(printf '%s' "$DEFAULTS" | "$DEVFLOW_JQ" 'del(.extraKnownMarketplaces)')"; then
+            if ! DEFAULTS="$(printf '%s' "$DEFAULTS" | devflow_jq 'del(.extraKnownMarketplaces)')"; then
               warn "could not drop the marketplace entry from the composed defaults after a user-scope conflict; left $SETTINGS unchanged and provisioned nothing."
               exit 2
             fi
@@ -170,7 +171,7 @@ fi
 # install the plugin twice under two ids. So provisioning also MIGRATES, removing the
 # superseded marketplace entry and the superseded enabledPlugins specs. Empty while no
 # alias is declared, which makes this a strict no-op today.
-if ! SUPERSEDED="$(printf '%s' "$IDENTITY_JSON" | "$DEVFLOW_JQ" -c '
+if ! SUPERSEDED="$(printf '%s' "$IDENTITY_JSON" | devflow_jq -c '
   . as $i
   | { markets: $i.marketplace_names[1:],
       specs:   [ $i.plugin_specs[] | select(. != $i.canonical_plugin_spec) ] }')" \
@@ -251,7 +252,7 @@ if [ -f "$SETTINGS" ]; then
   fi
   case "$settings_content" in
     *[![:space:]]*)
-      if ! EXISTING="$("$DEVFLOW_JQ" . "$SETTINGS" 2>/dev/null)"; then
+      if ! EXISTING="$(devflow_jq . "$SETTINGS" 2>/dev/null)"; then
         warn "existing $SETTINGS is not valid JSON; left it unchanged and provisioned nothing (fix or remove it, then re-run /prflow:init)."
         exit 2
       fi
@@ -287,7 +288,7 @@ fi
 # past the `[ -n ]` check below as if the shape were validated — silently
 # defeating the very guard meant to prevent a bad merge. Treat a probe failure as
 # corrupt input (exit 2, file untouched).
-if ! BAD_SHAPE="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r --argjson defaults "$DEFAULTS" '
+if ! BAD_SHAPE="$(printf '%s' "$EXISTING" | devflow_jq -r --argjson defaults "$DEFAULTS" '
   . as $root
   | if ($root | type) != "object" then
       "the file is valid JSON but not a JSON object (\($root | type))"
@@ -327,7 +328,7 @@ fi
 # still describe the real EXISTING->written delta (a pure removal must count as a
 # change). No-op while no alias is declared.
 EXISTING_ORIG="$EXISTING"
-if ! EXISTING="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" --argjson sup "$SUPERSEDED" '
+if ! EXISTING="$(printf '%s' "$EXISTING" | devflow_jq --argjson sup "$SUPERSEDED" '
   (if (.extraKnownMarketplaces | type) == "object"
      then .extraKnownMarketplaces |= with_entries(.key as $k | select(($sup.markets | index($k)) == null))
      else . end)
@@ -342,14 +343,14 @@ fi
 # PRFlow object-path is object-or-absent, $defaults is a fixed valid object, so
 # `*` always succeeds), but guard it anyway so an unanticipated jq failure
 # (OOM, a broken build) fails CLOSED with a breadcrumb rather than a raw error.
-if ! MERGED="$("$DEVFLOW_JQ" -n --argjson defaults "$DEFAULTS" --argjson existing "$EXISTING" '$defaults * $existing')"; then
+if ! MERGED="$(devflow_jq -n --argjson defaults "$DEFAULTS" --argjson existing "$EXISTING" '$defaults * $existing')"; then
   warn "could not compute the provisioned settings for $SETTINGS (merge failed); left it unchanged."
   exit 2
 fi
 
 # The auto-update line, printed on every exit-0 run. Only a JSON boolean counts: the string
 # "false" and null are reported as values, not as off. A failure here never changes the exit status.
-if [ -z "$MK" ] || ! AU_STATE="$("$DEVFLOW_JQ" -nr --argjson m "$MERGED" --argjson u "$USER_ENTRY" \
+if [ -z "$MK" ] || ! AU_STATE="$(devflow_jq -nr --argjson m "$MERGED" --argjson u "$USER_ENTRY" \
      --arg uread "$USER_READ" --arg mk "$MK" '
   def ent: .extraKnownMarketplaces | if type == "object" then .[$mk] else null end;
   def au: if type == "object" and has("autoUpdate") then {v: .autoUpdate} else null end;
@@ -378,7 +379,7 @@ AU_LINE="auto-update: ${AU_STATE//$'\r'/} To check or turn it on: in Claude Code
 
 # Only write on a real change (idempotent — no mtime churn on a re-run). Compare
 # canonical (sorted) forms so formatting differences never read as a change.
-if [ "$(printf '%s' "$EXISTING_ORIG" | "$DEVFLOW_JQ" -S .)" = "$(printf '%s' "$MERGED" | "$DEVFLOW_JQ" -S .)" ]; then
+if [ "$(printf '%s' "$EXISTING_ORIG" | devflow_jq -S .)" = "$(printf '%s' "$MERGED" | devflow_jq -S .)" ]; then
   log ".claude/settings.json already has the PRFlow keys; nothing changed."
   log "$AU_LINE"
   exit 0
@@ -419,7 +420,7 @@ trap - EXIT
 # migration may have removed, so the breadcrumb names a removal as accurately as an
 # addition.
 added_raw=""
-if ! added_raw="$("$DEVFLOW_JQ" -nr --argjson e "$EXISTING_ORIG" --argjson m "$MERGED" \
+if ! added_raw="$(devflow_jq -nr --argjson e "$EXISTING_ORIG" --argjson m "$MERGED" \
   --argjson id "$IDENTITY_JSON" --argjson sup "$SUPERSEDED" '
   ( [ ["extraKnownMarketplaces", $id.marketplace_canonical],
       ["enabledPlugins", $id.canonical_plugin_spec] ]

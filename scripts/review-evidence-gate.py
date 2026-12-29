@@ -40,8 +40,8 @@ WHAT IT READS, AND WHY EACH INPUT IS SHAPED THIS WAY.
                           than a false failure.
 
 CLASSIFICATION IS NOT RE-COPIED (AC4). The "does this diff owe the checklist phases?"
-decision is `scripts/workpad.py`'s own `_review_coverage_profile_disproof` over
-`_recompute_diff_facts`, imported here so the ceilings and config-only extension set live
+decision is `scripts/workpad_body.py`'s own `_review_coverage_profile_disproof` over
+`scripts/workpad.py`'s `_recompute_diff_facts`, imported here so the ceilings and config-only extension set live
 in one implementation. An unloadable workpad.py routes to the unestablished arm, never a crash.
 
 OUTPUT CONTRACT. One machine-readable verdict token as stdout line 1, from the closed
@@ -200,7 +200,8 @@ def _load_sibling(filename, module_name):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module, None
-    except Exception as e:  # any import fault is the unestablished arm, never a crash
+    # SystemExit too: workpad.py exits at import on a Python older than 3.11.
+    except (Exception, SystemExit) as e:
         return None, f'{type(e).__name__}: {e}'
 
 
@@ -218,11 +219,10 @@ def _read_json(path):
         else:
             with open(path, encoding='utf-8') as fh:
                 text = fh.read()
+        return json.loads(text), None
     except OSError:
         return None, 'unreadable'
-    try:
-        return json.loads(text), None
-    except (ValueError, UnicodeError):
+    except (ValueError, RecursionError):  # ValueError includes a non-UTF-8 byte
         return None, 'unparseable'
 
 
@@ -935,7 +935,7 @@ def _planned_block_names(run_root):
             setup = json.load(fh)
     except FileNotFoundError:
         return malformed('is absent')
-    except ValueError:  # includes a non-UTF-8 byte
+    except (ValueError, RecursionError):  # ValueError includes a non-UTF-8 byte
         return malformed('is not valid JSON')
     except OSError as e:
         return names, 'engine-setup-unreadable', _detail(

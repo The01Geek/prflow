@@ -14,7 +14,7 @@ A match records `branch-check: restored <from-ref> -> <branch>` and re-runs `ent
 
 ## Inline engine
 
-The engine dispatch was refused, or `entry-close` graded its return `unavailable`, `missing` or `malformed`. Keep the dispatch's `dispatch_mode` and `dispatch_disposition` for the record, re-run `entry-open`, Read `<loop-skill-dir>/references/engine-entry.md` and execute it yourself with the same operands — after its engine-root read and before Phase 0, run that root's *Consumer prompt extension (load first)* block on the first inline entry and its *Prompt-extension re-load at re-entry* rule on a later one — then run `entry-close` again and scan and route it as the *Engine entry*'s item 3 does; a second failure of any kind is the entry's failure route. Never run the engine inline instead of dispatching; a whole-engine failure is never the Phase-3 INCONCLUSIVE-and-proceed case.
+The engine dispatch was refused, or `entry-close` graded its return `unavailable`, `missing` or `malformed`. Keep the dispatch's `dispatch_mode` and `dispatch_disposition` for the record, re-run `entry-open`, Read `<loop-skill-dir>/references/engine-entry.md` and execute it yourself with the same operands — after its engine-root read and before Phase 0, run that root's *Consumer prompt extension (load first)* block, on every inline entry — then run `entry-close` again and scan and route it as the *Engine entry*'s item 3 does; a second failure of any kind is the entry's failure route. Never run the engine inline instead of dispatching; a whole-engine failure is never the Phase-3 INCONCLUSIVE-and-proceed case.
 
 ## Criterion conflicts
 

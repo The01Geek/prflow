@@ -89,6 +89,7 @@
 # an unreadable payload cannot be confirmed a resume.) Diagnostics go to stderr.
 
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the resolver sourced from the sibling lib/ directory (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -125,7 +126,7 @@ if [ -z "$is_stall_resume" ] && [ -n "${GITHUB_EVENT_PATH:-}" ]; then
     # still skips the `gh --version` probe.
     marker_err="$(mktemp)"
     jq_rc=0
-    "$DEVFLOW_JQ" -e --arg m "$STALL_RESUME_MARKER" \
+    devflow_jq -e --arg m "$STALL_RESUME_MARKER" \
       '(.comment.body // "") | contains($m)' "$GITHUB_EVENT_PATH" >/dev/null 2>"$marker_err" || jq_rc=$?
     if [ "$jq_rc" -eq 0 ]; then
       is_stall_resume=true
@@ -190,7 +191,7 @@ fi
 # same diagnostic discipline as react-to-trigger.sh's gh-stderr capture. Without
 # it, a missing jq would silently disable dedupe forever behind a generic message.
 jq_err="$(mktemp)"
-count="$(printf '%s' "$runs_json" | "$DEVFLOW_JQ" -r --argjson run "$run_id" --arg target "$target" '
+count="$(printf '%s' "$runs_json" | devflow_jq -r --argjson run "$run_id" --arg target "$target" '
   [ .[]
     | select(.status as $s | ["in_progress","queued","requested","waiting","pending"] | index($s))
     | select(.databaseId < $run)

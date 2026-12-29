@@ -55,9 +55,9 @@ When a condition fails in a local run:
 | `--live` | The review stops before any agent runs and names the condition. Fix it, or run with `--copy`. |
 | `source_view` set to `live` | Copy mode, with a warning and a notice that names the condition. |
 
-A value other than `live` or `copy` also gives copy mode with a warning. A misspelled string, such as `"Live"`, adds a notice in a local run; a cloud run gives no notice.
+Without a flag, a non-null value other than `live` or `copy` also gives copy mode with a warning. A misspelled string, such as `"Live"`, adds a notice in a local run; a cloud run gives no notice.
 
-A fix loop running an older engine from the repository's own PRFlow copy uses copy mode, whatever the flag or config says. With `--live`, a fix loop can stop part-way when a fix makes a condition fail. A shadow pass whose conditions fail leaves the shadow unverified instead of stopping the loop.
+With `--live`, a fix loop can stop part-way when a fix makes a condition fail. A shadow pass whose conditions fail leaves the shadow unverified instead of stopping the loop.
 
 ### Which config sets the mode
 

@@ -64,6 +64,7 @@
 #               or empty it is resolved (execution-verified) via lib/resolve-gh.sh.
 
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the sourced sibling resolver (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -123,7 +124,7 @@ if [ -n "$SCAN_FILE" ]; then
         SCAN_REASON="scan file '$SCAN_FILE' is not a regular file"
     elif [ ! -s "$SCAN_FILE" ]; then
         SCAN_REASON="scan file '$SCAN_FILE' is empty"
-    elif ! _scan_err=$("$DEVFLOW_JQ" empty "$SCAN_FILE" 2>&1 >/dev/null); then
+    elif ! _scan_err=$(devflow_jq empty "$SCAN_FILE" 2>&1 >/dev/null); then
         SCAN_REASON="scan file '$SCAN_FILE' could not be read as JSON (jq: ${_scan_err%%[$'\r\n']*})"
     else
         _SCAN_ACTUAL="$SCAN_FILE"
@@ -161,7 +162,7 @@ _EXPERIMENTS_ACTUAL="$EXPERIMENTS_FILE"
 if [ ! -f "$EXPERIMENTS_FILE" ] || [ ! -s "$EXPERIMENTS_FILE" ]; then
     : > "$_JQ_TMP/experiment-records.jsonl"
     _EXPERIMENTS_ACTUAL="$_JQ_TMP/experiment-records.jsonl"
-elif ! "$DEVFLOW_JQ" '.' "$EXPERIMENTS_FILE" >/dev/null 2>&1; then
+elif ! devflow_jq '.' "$EXPERIMENTS_FILE" >/dev/null 2>&1; then
     echo "::warning::actionable-patterns: experiment-records.jsonl at '$EXPERIMENTS_FILE' does not parse as JSON — ignoring the cost source this run (patterns rank by occurrence count only); regenerate it via scripts/build-experiment-records.py or remove it to restore cost-weighted ranking" >&2
     : > "$_JQ_TMP/experiment-records.jsonl"
     _EXPERIMENTS_ACTUAL="$_JQ_TMP/experiment-records.jsonl"
@@ -172,14 +173,14 @@ fi
 # pipe an empty stream to jq rather than letting it error on a missing file.
 if [ -f "$RETRO_FILE" ] && [ -s "$RETRO_FILE" ]; then
   PATTERN_VIEW="$(
-    "$DEVFLOW_JQ" -s -L "$HERE" --slurpfile overrides "$_OVERRIDES_ACTUAL" \
+    devflow_jq -s -L "$HERE" --slurpfile overrides "$_OVERRIDES_ACTUAL" \
        --slurpfile experiments "$_EXPERIMENTS_ACTUAL" \
        -f "$HERE/compute-patterns.jq" \
        "$RETRO_FILE"
   )"
 else
   PATTERN_VIEW="$(
-    printf '' | "$DEVFLOW_JQ" -s -L "$HERE" --slurpfile overrides "$_OVERRIDES_ACTUAL" \
+    printf '' | devflow_jq -s -L "$HERE" --slurpfile overrides "$_OVERRIDES_ACTUAL" \
        --slurpfile experiments "$_EXPERIMENTS_ACTUAL" \
        -f "$HERE/compute-patterns.jq"
   )"
@@ -196,9 +197,9 @@ fi
 # changes the emitted output. It names uncounted runs only when the store holds no sample to
 # cover; a sample that joins no occurrence, or a failed probe, keeps the drift warning.
 if [ "$_EXPERIMENTS_ACTUAL" = "$EXPERIMENTS_FILE" ]; then
-  _COVERED_ANY="$(printf '%s' "$PATTERN_VIEW" | "$DEVFLOW_JQ" '[to_entries[] | select((.value.covered_occurrence_count // 0) > 0)] | length' 2>/dev/null || true)"
+  _COVERED_ANY="$(printf '%s' "$PATTERN_VIEW" | devflow_jq '[to_entries[] | select((.value.covered_occurrence_count // 0) > 0)] | length' 2>/dev/null || true)"
   if [ "$_COVERED_ANY" = 0 ]; then
-    _EXP_SHAPE="$("$DEVFLOW_JQ" -rs '[.[] | objects | select((.pr | type) == "number" and (.efficiency_runs | type) == "array")] as $ok
+    _EXP_SHAPE="$(devflow_jq -rs '[.[] | objects | select((.pr | type) == "number" and (.efficiency_runs | type) == "array")] as $ok
       | if ($ok | length) > 0 and all($ok[].efficiency_runs[]; type == "object" and has("iterations") and (.iterations | type == "number" or type == "null"))
            and ([$ok[].efficiency_runs[] | select(.source != "review") | .iterations | numbers | select(. > 0)] | length) == 0
         then "uncounted" else "drift" end' \
@@ -241,7 +242,7 @@ _OPEN_ISSUES_RAW="$("$DEVFLOW_GH" issue list --search "[devflow-retrospective] m
   || { echo "::error::actionable-patterns: open-issue cooldown lookup failed (gh issue list)" >&2; exit 1; }
 OPEN_ISSUE_MAP="$(
   printf '%s' "$_OPEN_ISSUES_RAW" \
-  | "$DEVFLOW_JQ" '
+  | devflow_jq '
       [ .[]
         # Parse the slug token from the de-dup title prefix; drop any issue whose
         # title does not carry it (foreign issue that matched the search loosely).
@@ -282,7 +283,7 @@ OPEN_ISSUE_MAP="$(
 # the canonical case; this catches a future drift in the field).
 _DROPPED_COUNT="$(
   printf '%s' "$_OPEN_ISSUES_RAW" \
-  | "$DEVFLOW_JQ" '[ .[]
+  | devflow_jq '[ .[]
           | select(((.title | type) == "string")
                    and (.title | test("\\[devflow-retrospective\\] meta: "))
                    and ((.title | test("\\[devflow-retrospective\\] meta: [A-Za-z0-9_-]+")) | not)) ]
@@ -307,7 +308,7 @@ printf '%s' "$OPEN_ISSUE_MAP" > "$_JQ_TMP/open_issue_map.json"
 _SELECTION="$(
   # argjson-ok: min, full, scan_mode, cooldown_epoch -- bounded scalars (small ints /
   # 0|1 flags / an epoch int) — safe as argv; the corpus-sized operands use --slurpfile.
-  "$DEVFLOW_JQ" -n --slurpfile pattern_view    "$_JQ_TMP/pattern_view.json" \
+  devflow_jq -n --slurpfile pattern_view    "$_JQ_TMP/pattern_view.json" \
         --slurpfile open_issue_map  "$_JQ_TMP/open_issue_map.json" \
         --slurpfile scan            "$_SCAN_ACTUAL" \
         --argjson min             "$MIN" \
@@ -413,9 +414,9 @@ _SELECTION="$(
       end
   '
 )" || { echo "::error::actionable-patterns: failed to build the actionable-pattern output (jq exited non-zero — e.g. a malformed pattern view; the former oversized-operand arg-limit overflow is now mitigated via --slurpfile)" >&2; exit 1; }
-OUTPUT="$(printf '%s' "$_SELECTION" | "$DEVFLOW_JQ" '.out')" \
+OUTPUT="$(printf '%s' "$_SELECTION" | devflow_jq '.out')" \
   || { echo "::error::actionable-patterns: could not extract the actionable-pattern array from the selection (jq exited non-zero)" >&2; exit 1; }
-_DROP_NOTICE="$(printf '%s' "$_SELECTION" | "$DEVFLOW_JQ" -r '
+_DROP_NOTICE="$(printf '%s' "$_SELECTION" | devflow_jq -r '
     .kept as $k | (.dropped // {}) | to_entries | select(length > 0)
     | "dropped \(map(.value | length) | add) cooldown-inactive pattern(s) sharing a category with a higher-ranked one, so Stage B audits each category at most once — "
       + (map("\(.key): kept \($k[.key]), dropped \(.value | join(" "))") | join("; "))
@@ -424,7 +425,7 @@ if [ -n "$_DROP_NOTICE" ]; then
     echo "::notice::actionable-patterns: $_DROP_NOTICE" >&2
 fi
 if [ "$SCAN_MODE" -eq 1 ] && [ "$FULL" -eq 0 ]; then
-    printf '%s' "$OUTPUT" | "$DEVFLOW_JQ" -r '.[] | select(.cooldown_active == false) | "Pattern \(.tag): " + (.scan_window
+    printf '%s' "$OUTPUT" | devflow_jq -r '.[] | select(.cooldown_active == false) | "Pattern \(.tag): " + (.scan_window
         | if .held then "held back, newest occurrence merged \(.newest), before the earliest scanned merge \(.earliest)"
           elif .unestablished then "scan window unestablished (\(.unestablished)), not held back"
           else empty end)' >&2 \
@@ -456,7 +457,7 @@ if [ "$FULL" -eq 0 ]; then
     # — firing a spurious liveness warning about a run whose eligible set was
     # never measured. Unknown is not zero (CLAUDE.md): a non-numeric count skips
     # the diagnostic and says so, rather than diagnosing on unmeasured input.
-    _ELIGIBLE_N="$(printf '%s' "$OUTPUT" | "$DEVFLOW_JQ" 'length' 2>/dev/null || true)"
+    _ELIGIBLE_N="$(printf '%s' "$OUTPUT" | devflow_jq 'length' 2>/dev/null || true)"
     case "$_ELIGIBLE_N" in
         ''|*[!0-9]*)
             echo "actionable-patterns: eligible-set size could not be established (empty or non-numeric jq result) — liveness diagnostic skipped" >&2
@@ -469,7 +470,7 @@ if [ "$FULL" -eq 0 ]; then
         _LIVE="$(
           # argjson-ok: min -- a bounded small int (the occurrence threshold);
           # the corpus-sized pattern view uses --slurpfile.
-          "$DEVFLOW_JQ" -r -n --slurpfile pv "$_JQ_TMP/pv_live.json" --argjson min "$MIN" '
+          devflow_jq -r -n --slurpfile pv "$_JQ_TMP/pv_live.json" --argjson min "$MIN" '
             [ $pv[0] | to_entries[]
               | select(.value.occurrence_count >= $min)
               | select(.value.status == "dismissed" or .value.status == "declined" or .value.status == "fixed")

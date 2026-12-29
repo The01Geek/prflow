@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Daniel Radman
 # SPDX-License-Identifier: MIT
 # meta-issue.sh — the retrospective loop's issue filer: file (or update) one
-# GitHub issue for a devflow pattern and record a `filed` meta-issue entry on that
-# pattern's lifecycle record in overrides.json (issue #788). The entry carries the
+# GitHub issue for a devflow pattern. The `filed` meta-issue entry it writes on that
+# pattern's lifecycle record in overrides.json (issue #788) carries the
 # issue number and URL and is keyed by number: a filing whose number is already
 # present updates that entry in place rather than appending a duplicate, so the
 # open-issue de-dupe re-recording an existing issue every week does not exhaust the
@@ -22,8 +22,10 @@
 #                 --title <issue-title> --body-file <path> \
 #                 --overrides <path> [--repo <owner/name>] [--issue <n>] [--dry-run]
 #
-# --issue: the open issue a recurrence names (a finding's `existing_issue`); Step 1
-# prefers that entry of the record.
+# --issue: the open issue a finding matches (its `existing_issue`, which
+# lib/select-findings.sh confirmed is open). When the slug's record holds it as an
+# open entry, this is a recurrence on that entry; otherwise the finding becomes a
+# comment on it and nothing else changes: no label, no lifecycle write.
 #
 # --repo: the repository to file into and de-dupe against. Defaults to the
 # resolved current repository (lib/repo-identity.sh). It is recorded on the
@@ -35,6 +37,7 @@
 # an opaque filing key. Validated against the slug grammar [a-z0-9-]+ (narrower
 # than --tag/--slug), required, before any GitHub call.
 set -euo pipefail
+devflow_jq() { "$DEVFLOW_JQ" "$@"; }
 
 # jq binary: resolved once via the sourced sibling resolver (issue #247);
 # best-effort — a copied/vendored deployment without lib/ falls back to bare
@@ -156,7 +159,7 @@ _apply_labels() {  # $1 = issue number
             return 0 ;;
     esac
     for _lbl in PRFlow Retrospective; do
-        DEVFLOW_GH="$DEVFLOW_GH" "$HERE/../scripts/ensure-label.sh" "$_lbl" || true
+        GH_REPO="$REPO" DEVFLOW_GH="$DEVFLOW_GH" "$HERE/../scripts/ensure-label.sh" "$_lbl" || true
     done
     # Apply via the shared REST label-apply helper (POST .../issues/{n}/labels),
     # which needs only the `repo` scope — `gh issue edit --add-label` would resolve
@@ -165,39 +168,41 @@ _apply_labels() {  # $1 = issue number
     # naming the target + labels on failure, mirroring ensure-label.sh's discipline.
     # Redirect stdout: apply-labels.sh prints a one-word outcome token to stdout, which
     # would otherwise pollute the issue URL this script emits on its own stdout (Step 3).
-    DEVFLOW_GH="$DEVFLOW_GH" "$HERE/../scripts/apply-labels.sh" "$_num" PRFlow Retrospective >/dev/null || true
+    GH_REPO="$REPO" DEVFLOW_GH="$DEVFLOW_GH" "$HERE/../scripts/apply-labels.sh" "$_num" PRFlow Retrospective >/dev/null || true
 }
 
 # ── Step 1: de-dupe — find or create the issue ──────────────────────────────
 # The slug's lifecycle record is checked first: triage retitles an issue and drops
 # the `meta: ${TAG}` prefix the title search below matches on. Of its `filed`
 # entries in ${REPO} with a positive integer number, the open issue is the --issue
-# one, else the highest-numbered. A record or URL read that fails stops here rather
-# than filing a duplicate. With no such entry, or an absent or empty overrides file,
-# the title search runs.
+# one, or without --issue the highest-numbered. A record or URL read that fails stops
+# here rather than filing a duplicate. With neither an entry nor --issue, the title
+# search runs.
 EXISTING=""
+COMMENT_ONLY=0
 if [[ -s "$OVERRIDES" ]]; then
-    EXISTING="$("$DEVFLOW_JQ" -c --arg slug "$SLUG" --arg repo "$REPO" --arg issue "$ISSUE" '
+    EXISTING="$(devflow_jq -c --arg slug "$SLUG" --arg repo "$REPO" --arg issue "$ISSUE" '
         [ ((.patterns // {})[$slug].meta_issues // [])[]
           | select(.repo == $repo and .state == "filed"
                    and (.number | type == "number" and . > 0 and . == floor)) ]
         | map(.url = ((.url // "") | if type == "string" and test("^https://[^ ]*/issues/[0-9]+$") then . else "" end))
-        | max_by([.number == (($issue | tonumber?) // -1), .number]) // empty
+        | map(select($issue == "" or .number == ($issue | tonumber)))
+        | max_by(.number) // empty
         | {number: (.number | floor), url}' "$OVERRIDES")" \
       || { echo "::error::meta-issue: could not read the lifecycle record for '${SLUG}' in ${OVERRIDES}" >&2; exit 1; }
 fi
-case "$ISSUE:$EXISTING" in
-    :*|*'"number":'"$ISSUE"','*) ;;
-    *) echo "::warning::meta-issue: --issue ${ISSUE} names no open entry in the lifecycle record for '${SLUG}' — using ${EXISTING:-the title search} instead" >&2 ;;
-esac
+if [[ -n "$ISSUE" && -z "$EXISTING" ]]; then
+    COMMENT_ONLY=1
+    EXISTING="{\"number\":${ISSUE},\"url\":\"\"}"
+fi
 case "$EXISTING" in
     ''|*'"url":"https://'*'/issues/'[0-9]*) ;;
     *)
-        _rec_n="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r '.number')"
+        _rec_n="$(printf '%s' "$EXISTING" | devflow_jq -r '.number')"
         _rec_url="$("$DEVFLOW_GH" issue view "$_rec_n" --repo "$REPO" --json url --jq .url)" \
           && [[ "$_rec_url" =~ ^https://[^[:space:]]*/issues/[0-9]+$ ]] \
-          || { echo "::error::meta-issue: could not read the URL of #${_rec_n} from GitHub for the lifecycle record '${SLUG}'" >&2; exit 1; }
-        EXISTING="$("$DEVFLOW_JQ" -nc --argjson n "$_rec_n" --arg u "$_rec_url" '{number: $n, url: $u}')" ;;
+          || { echo "::error::meta-issue: could not read the URL of #${_rec_n} from GitHub for '${SLUG}'" >&2; exit 1; }
+        EXISTING="$(devflow_jq -nc --argjson n "$_rec_n" --arg u "$_rec_url" '{number: $n, url: $u}')" ;;
 esac
 # The GitHub `--search` is TOKENIZED, so it can return an issue whose title does
 # not literally carry `meta: ${TAG}` (a loose token hit, or search-index lag).
@@ -214,7 +219,7 @@ if [[ -z "$EXISTING" ]]; then
         --limit 200 \
         --json number,url,title)" \
       || { echo "::error::meta-issue: de-dupe lookup failed for tag '${TAG}'" >&2; exit 1; }
-    EXISTING="$(printf '%s' "$_EXISTING_RAW" | "$DEVFLOW_JQ" -c --arg tag "$TAG" '
+    EXISTING="$(printf '%s' "$_EXISTING_RAW" | devflow_jq -c --arg tag "$TAG" '
         [ .[]
           | select(((((.title | capture("\\[devflow-retrospective\\] meta: (?<slug>[A-Za-z0-9_-]+)")?) // {}) | .slug) // "") == $tag)
         ] | .[0] // empty')" \
@@ -222,8 +227,8 @@ if [[ -z "$EXISTING" ]]; then
 fi
 
 if [[ -n "$EXISTING" ]]; then
-    URL="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r '.url')"
-    NUMBER="$(printf '%s' "$EXISTING" | "$DEVFLOW_JQ" -r '.number')"
+    URL="$(printf '%s' "$EXISTING" | devflow_jq -r '.url')"
+    NUMBER="$(printf '%s' "$EXISTING" | devflow_jq -r '.number')"
     # Fail CLOSED on a de-dup hit that yielded no usable url/number (a gh --json
     # contract drift would make jq -r emit the literal "null"). Mirrors the
     # create-path URL guard below — without it a "null" url/number would flow into
@@ -235,7 +240,7 @@ if [[ -n "$EXISTING" ]]; then
         # can exceed Windows' command-line limit.
         _finding="$(<"$BODY_FILE")"
         "$DEVFLOW_GH" issue comment "$NUMBER" --repo "$REPO" --body-file - >/dev/null \
-            <<<"Pattern \`${TAG}\` recurred again — see the latest retrospective-weekly run.
+            <<<"The latest retrospective-weekly run found pattern \`${TAG}\`, which this issue covers.
 
 This run's finding, as evidence rather than requirements: ${TITLE}
 
@@ -246,7 +251,7 @@ ${_finding}
 </details>" \
           || { echo "::error::meta-issue: could not add the recurrence comment to #${NUMBER} for tag '${TAG}' — recurrence not recorded" >&2; exit 1; }
     fi
-    _apply_labels "$NUMBER"
+    [[ "$COMMENT_ONLY" -eq 1 ]] || _apply_labels "$NUMBER"
     echo "meta-issue: updated ${URL}" >&2
 else
     if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -300,7 +305,7 @@ fi
 # cross-run state. Otherwise it would record a lifecycle entry pointing at the
 # DRYRUN sentinel and a later live run would treat the slug as already filed and
 # skip the real filing.
-if [[ "$DRY_RUN" -eq 0 ]]; then
+if [[ "$DRY_RUN" -eq 0 && "$COMMENT_ONLY" -eq 0 ]]; then
     # Both of these run AFTER `gh issue create` has already succeeded, so neither
     # may abort under `set -euo pipefail`: a failed redirect (read-only fs, absent
     # parent dir, full disk) or a failed `date` would kill the script before
@@ -312,7 +317,7 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     NOW=""
     if [[ ! -f "$OVERRIDES" ]] || [[ ! -s "$OVERRIDES" ]]; then
         printf '{"schema_version":4,"patterns":{},"dismissed":{}}' > "$OVERRIDES" || {
-            echo "::error::meta-issue: issue WAS filed (${URL}) but the overrides file ${OVERRIDES} could not be initialized — de-dupe will prevent a duplicate next run" >&2
+            echo "::error::meta-issue: issue WAS filed (${URL}) but the overrides file ${OVERRIDES} could not be initialized" >&2
             printf '%s\n' "$URL"
             exit 0
         }
@@ -327,18 +332,17 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     # lacking a `category`, or a v3 entry still lacking a `repo`) would be frozen in a half-migrated shape: the
     # unclearable-dismissal / miscategorized-record failure this lifecycle exists to
     # end, arriving through the loop's own writer. Decline the record instead and
-    # route to the issue-WAS-filed recovery below, so the filing is still reported
-    # and de-dupe still prevents a duplicate next run. (`// 1` mirrors _migrate's
-    # own read, so an absent key reads as v1 there too.)
-    _MI_SCHEMA="$("$DEVFLOW_JQ" -r '.schema_version // 1' "$OVERRIDES" 2>/dev/null)" || _MI_SCHEMA=""
+    # route to the issue-WAS-filed recovery below, so the filing is still reported.
+    # (`// 1` mirrors _migrate's own read, so an absent key reads as v1 there too.)
+    _MI_SCHEMA="$(devflow_jq -r '.schema_version // 1' "$OVERRIDES" 2>/dev/null)" || _MI_SCHEMA=""
     if [ "$_MI_SCHEMA" != "4" ]; then
-        echo "::error::meta-issue: issue WAS filed (${URL}) but ${OVERRIDES} reports schema_version '${_MI_SCHEMA:-unreadable}', not 4 — refusing to stamp a v4 lifecycle record onto a file this helper does not migrate (run 'pattern-state.sh migrate ${OVERRIDES}' first); de-dupe will prevent a duplicate next run" >&2
+        echo "::error::meta-issue: issue WAS filed (${URL}) but ${OVERRIDES} reports schema_version '${_MI_SCHEMA:-unreadable}', not 4 — refusing to stamp a v4 lifecycle record onto a file this helper does not migrate (run 'pattern-state.sh migrate ${OVERRIDES}' first)" >&2
         printf '%s\n' "$URL"
         exit 0
     fi
 
     NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || {
-        echo "::error::meta-issue: issue WAS filed (${URL}) but the timestamp for its lifecycle record could not be derived — de-dupe will prevent a duplicate next run" >&2
+        echo "::error::meta-issue: issue WAS filed (${URL}) but the timestamp for its lifecycle record could not be derived" >&2
         printf '%s\n' "$URL"
         exit 0
     }
@@ -387,7 +391,7 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     # still-open issue is the same assertion "this entry is open", so leaving a
     # prior closure timestamp on a `filed` entry would be an internally
     # inconsistent shape until the next reconcile happened to clear it.
-    if [ -n "$OVERRIDES_TMP" ] && "$DEVFLOW_JQ" \
+    if [ -n "$OVERRIDES_TMP" ] && devflow_jq \
         --arg slug "$SLUG" \
         --arg category "$CATEGORY" \
         --arg now "$NOW" \
@@ -427,12 +431,9 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
         # The issue WAS filed (URL is on stdout below); only the lifecycle record
         # failed. Do NOT report this as "not filed" — that would misstate the
         # state and lose the real issue. Exit 0 with the URL so the orchestrator
-        # records the filing; on the next run the open-issue de-dupe (Step 1) is
-        # the best-effort, single-layered recovery — it finds the still-open issue
-        # and comments instead of re-filing, recovering the missing record only
-        # if that lookup itself succeeds (not a guarantee).
+        # records the filing.
         rm -f "$OVERRIDES_TMP"
-        echo "::error::meta-issue: issue WAS filed (${URL}) but its lifecycle record could not be written in ${OVERRIDES} — de-dupe will prevent a duplicate next run" >&2
+        echo "::error::meta-issue: issue WAS filed (${URL}) but its lifecycle record could not be written in ${OVERRIDES}" >&2
     fi
 fi
 

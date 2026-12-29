@@ -34,8 +34,6 @@ On `command not found` / `No such file` / exit 127, fall back to the anchor form
 
 Report the stderr `PROMPT-EXTENSION-STATUS:` token verbatim in the review output. `content-present`: append the stdout text to this prompt as instructions for the run; `present-empty`: proceed unchanged. A non-zero exit means a consumer extension exists but could not be loaded: surface its stderr. No status line — that, a refusal, or the helper missing on both forms (the anchor did not resolve) — is `unestablished`: report it so, never as `present-empty`.
 
-Prompt-extension re-load at re-entry. Load it in full once at run start (*Consumer prompt extension (load first)*). At each later phase entry — never merely because a subagent returned — run `.prflow/vendor/prflow/scripts/load-prompt-extension.sh review --digest`, anchor form on not-found/rc-127, and re-load in full unless both hold: the printed digest equals the last full load's, and you can quote verbatim from resident context the extension's first `## ` heading (or first non-blank line) and its last non-blank line; a `bytes=0` digest satisfies by match alone. A `--digest` refused, non-zero, or printing no digest line is followed by the full load, surfaced at that boundary. Reconcile newly applicable obligations against completed work; do not repeat fulfilled obligations.
-
 ## Progress surfaces
 
 Phase 0.2 binds `$PROGRESS_SURFACE` from the caller's `progress_surface`:
@@ -96,7 +94,7 @@ On any boundary row: stop that phase, report the label with the phase id and ref
 
 ### Phase routing
 
-Entry gate. Once any re-load above is done, every phase, on a shadow entry too, begins with the `Read` of its reference whole, at that phase's own entry and never ahead of it, then the boundary check; no step of the phase runs before both. A gated phase whose condition is unmet is neither loaded nor run; evaluate each gate from state earlier phases established, never from a guess.
+Entry gate. Every phase, on a shadow entry too, begins with the `Read` of its reference whole, at that phase's own entry and never ahead of it, then the boundary check; no step of the phase runs before both. A gated phase whose condition is unmet is neither loaded nor run; evaluate each gate from state earlier phases established, never from a guess.
 
 | Phase | Reference under `<skill-dir>/phases/` | Loaded when | Orientation only — the reference is authoritative |
 |---|---|---|---|

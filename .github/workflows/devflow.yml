@@ -1955,6 +1955,7 @@ jobs:
       - name: Mint review-backstop token (optional)
         id: backstop-token
         if: ${{ always() && (steps.app-token.outputs.token != '' || (startsWith(needs.gate.outputs.command, '/prflow:review ') && (steps.engine.outputs.is_error == 'true' || steps.claude.outcome == 'failure' || (!cancelled() && steps.verdict-post.outputs.failed == 'true')) && vars.DEVFLOW_APP_ID != '')) }}
+        continue-on-error: true
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.DEVFLOW_APP_ID }}
@@ -2248,6 +2249,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Keep the app-token test: a review-only GITHUB_TOKEN checkout must never push as the primary App.
           PERSIST_GIT_TOKEN: ${{ (steps.app-token.outputs.token != '' && steps.backstop-token.outputs.token) || github.token }}
+          BACKSTOP_MINT_OUTCOME: ${{ steps.backstop-token.outcome }}
         run: |
           set +e
           # The agent action restores checkout's job-start credential header; an App token there expires after an hour.
@@ -2269,6 +2271,9 @@ jobs:
                 "GIT_CONFIG_VALUE_$((PERSIST_CFG_N + 1))=AUTHORIZATION: basic $PERSIST_B64" \
                 "GIT_CONFIG_COUNT=$((PERSIST_CFG_N + 2))"
             fi
+          fi
+          if [ "${BACKSTOP_MINT_OUTCOME:-}" = failure ]; then
+            echo "::warning::observability backstop: the end-of-run App token mint failed; the telemetry push uses github.token unless this step could not apply it (git older than 2.31, or as warned above), and this job cannot restart a dead run automatically"
           fi
           HELPER=.prflow/vendor/prflow/lib/efficiency-trace.sh
           [ -f "$HELPER" ] || { echo "::warning::observability backstop: $HELPER missing; skipped"; exit 0; }

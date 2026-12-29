@@ -109,17 +109,25 @@ ISSUE_REF = re.compile(r"#(\d+)")
 # `re.findall(ISSUE_REF, match.group(0))` over the whole matched span rather than
 # per-pattern capture groups (issue #547 Critical + Important #2), so no
 # declaration form silently drops all but its first number. Each joiner still
-# requires a following `#\d+`, so an unrelated trailing `#N` after a non-joiner
+# requires a following number, so an unrelated trailing `#N` after a non-joiner
 # word (`blocked by #10 — superseded by #999`) is not swept in.
-_NUMBER_RUN = r"#\d+(?:\s*(?:,\s*and\s+|,\s*|;\s*|&\s*|and\s+)#\d+)*"
+# Never put _REF_WORD before the first number inside _NUMBER_RUN: AFTER_DECLARATION
+# would then read `After PR #N` as a prerequisite, and OUTBOUND_DECLARATION would reach
+# further and drop real blockers.
+_REF_WORD = r"(?:(?:PR|issue|pull\s+request)s?\s*)?"
+_NUMBER_RUN = rf"#\d+(?:\s*(?:,\s*and\s+|,\s*|;\s*|&\s*|and\s+){_REF_WORD}#\d+)*"
 DECLARATIONS = tuple(
-    re.compile(rf"\b{keyword}\s+{_NUMBER_RUN}", re.IGNORECASE)
-    for keyword in (r"depends on", r"must merge after", r"blocked by", r"follow-up to")
+    re.compile(rf"\b{keyword}\s+{_REF_WORD}{_NUMBER_RUN}", re.IGNORECASE)
+    for keyword in (
+        r"depends\s+on",
+        r"blocked\s+by",
+        r"follow-up\s+to",
+        r"(?:build|start|land|merge|implement|ship)\s+after",
+    )
 )
 # The bare `after #N` form is the weakest declaration: `cleanup after #5 was
 # merged` / `renamed after #5` are provenance, not sequencing dependencies
-# (issue #547 Important #3). Anchor it to the start of the line/bullet so an
-# incidental mid-sentence "after #N" no longer spuriously BLOCKs; a genuine
+# (issue #547 Important #3). Anchor it to the start of the line/bullet: a genuine
 # free-prose declaration ("After #5 lands, …") opens its line, and the
 # `## Dependencies` section scan below still catches an in-section `after #N`
 # regardless of position.
@@ -971,7 +979,7 @@ def _fresh_create(
         if remote != 2:
             return (name, "branch-name-taken" if remote == 0
                     else "branch-name-existence-unestablished", "")
-    created = _run_git(["checkout", "-b", name, start_point])
+    created = _run_git(["checkout", "-b", name, "--no-track", start_point])
     if created.returncode != 0:
         diagnostic = (created.stderr or created.stdout).strip()
         return (name, diagnostic or "invalid-or-uncreated-branch", "")

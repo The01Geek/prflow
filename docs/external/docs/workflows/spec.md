@@ -109,7 +109,7 @@ Filing requires your explicit approval. After posting, PRFlow reports whether th
 
 These are two different sections and they mean different things.
 
-`## Dependencies` lists open prerequisite issues as `Blocked by #N`. A prerequisite PRFlow declared itself, which neither your request nor an answer of yours states, is listed with its evidence among the run's choices before you approve. The [implement workflow](/docs/workflows/implement) reads those declarations and stops while a prerequisite is still open, or when it cannot establish whether it is open. It recognizes prerequisite phrasing — `depends on`, `blocked by`, a line-leading `After #N` — wherever it appears, not only under this heading, so reserve that wording for real prerequisites.
+`## Dependencies` lists open prerequisite issues as `Blocked by #N`. A prerequisite PRFlow declared itself, which neither your request nor an answer of yours states, is listed with its evidence among the run's choices before you approve. The [implement workflow](/docs/workflows/implement) reads those declarations and stops while a prerequisite is still open, or when it cannot establish whether it is open. It recognizes prerequisite phrasing — for example `depends on #N`, `blocked by PR #N`, `build after #N` or a line-leading `After #N` — not only under this heading, so reserve that wording for real prerequisites.
 
 To point at a related issue that does *not* gate the work, record it in `Technical Context` as `Related work: #N` rather than under `## Dependencies`. The neutral wording keeps an advisory reference from being read as an execution prerequisite. Agreeing to leave a case out does not file another issue for it.
 

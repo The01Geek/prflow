@@ -11,6 +11,24 @@ This page summarizes user-visible PRFlow changes. For a complete change history,
 
 **Legacy review tier:** Entries about automatic pull-request-triggered review apply only to repositories that installed that tier before July 29, 2026. Fresh installations do not receive it. Use a collaborator comment with `/prflow:review` for the supported cloud review path.
 
+## v2.76.0 — December 29, 2026
+
+- **`/prflow:spec` gives its verification list a copy of your decisions, not the path to the run's own record.** Some verifiers had opened that record and passed claims by citing choices the run made itself. (#3962)
+- **Reviews load your `review` extension once, at the start.** A review no longer spends a call at each later phase checking whether that file changed. (#1792)
+- **A review finding that `/prflow:review-and-fix` disproves no longer becomes postponed work.** New `/prflow:implement` runs open no follow-up issue for it and add no "left out" note to the workpad. (#2282)
+- **The `/prflow:implement` workpad no longer names a later base-branch merge as the reviewed commit.** It can also list files whose merge conflicts were resolved after the review, so you know what to check yourself. (#2758)
+- **`/prflow:implement` can finish its acceptance-criteria check without a second verifier pass that only restates recorded evidence.** (#2768)
+- **`/prflow:implement` recognizes more plain-word prerequisites, such as `depends on PR #N` and `build after #N`.** (#4103)
+- **`/prflow:spec` no longer sets GitHub records and git refs aside as sources it cannot check.** Its questions to you can rest on what a cited pull request or branch shows. (#4132)
+- **A late GitHub App token error no longer turns a finished cloud run red.** The run's log now
+  warns that the token could not be created. (#4160)
+- **Implement's checkpoints can save work to a branch whose first push failed.** Implement's
+  branch setup no longer makes the base branch a new branch's push target. (#3563)
+- **Updating a feature branch that tracks `origin`'s base branch no longer pushes its commits
+  there.** (#4424)
+- **The weekly retrospective looks for an existing issue before it files a finding.** It can comment on an open issue that a person filed instead of opening a new one. (#4400)
+- **Reviews no longer ignore the `prflow_review.source_view` setting without saying so.** Local reviews of large repositories set to `live` can start sooner, without a full copy of the source. (#4383)
+
 ## v2.75.0 — December 28, 2026
 
 - **Local `/prflow:implement` runs can keep waiting for a long review.** The review work already done can then be used rather than lost. (#4273)

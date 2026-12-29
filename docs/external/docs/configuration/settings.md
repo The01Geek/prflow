@@ -70,7 +70,7 @@ A name containing `<name>`, such as `providers.<name>.auth`, means you choose th
 | `prflow_retrospective.diff_byte_cap` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | The size above which a diff is left out of analysis. |
 | `prflow_retrospective.enabled` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | Declares whether the weekly loop is in use. |
 | `prflow_retrospective.implementation_branch_prefix` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | A branch prefix that helps select pull requests. |
-| `prflow_retrospective.max_issues_per_run` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | How many issues one retrospective run may file. |
+| `prflow_retrospective.max_issues_per_run` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | How many issues and comments one retrospective run may post. |
 | `prflow_retrospective.max_open_issues` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | How many retrospective issues may be open at once. |
 | `prflow_retrospective.max_open_per_category` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | How many may be open in one category. |
 | `prflow_retrospective.max_prs_per_run` | [Documentation and Retrospectives](/docs/configuration/documentation-and-retrospectives) | A soft cap on scanned pull requests. |

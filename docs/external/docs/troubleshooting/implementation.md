@@ -11,10 +11,10 @@ Match the stop you are looking at to an entry below, run its diagnostic command,
 
 **Symptom:** the run stops as Blocked before it creates a branch, and names an issue number the issue body mentions.
 
-PRFlow reads the issue body for a declared prerequisite. Show the phrases it looks for outside a `## Dependencies` section:
+PRFlow reads the issue body for a declared prerequisite. Show the lines that could declare one outside a `## Dependencies` section, then compare them with the table:
 
 ```bash
-gh issue view <number> --json body --jq .body | grep -inE 'depends on[[:blank:]]+#|must merge after[[:blank:]]+#|blocked by[[:blank:]]+#|follow-up to[[:blank:]]+#|^[[:blank:]>*-]*after[[:blank:]]+#'
+gh issue view <number> --json body --jq .body | grep -inE '(depends|blocked|follow-up|after).*#'
 ```
 
 Outside `## Dependencies`, these phrases declare a blocking dependency, each followed by one or more issue numbers:
@@ -22,12 +22,14 @@ Outside `## Dependencies`, these phrases declare a blocking dependency, each fol
 | Phrase | Example |
 | --- | --- |
 | `depends on` | `Depends on #123` |
-| `must merge after` | `Must merge after #123` |
 | `blocked by` | `Blocked by #123 — the schema has to land first` |
 | `follow-up to` | `Follow-up to #123` |
+| `build after`, `start after`, `land after`, `merge after`, `implement after` or `ship after` | `Build after PR #123 merges` |
 | `after`, when every character before it on the line is a space, tab, `>`, `*` or `-` | `After #123 lands, do this` |
 
-One phrase can name several issues at once, as in `blocked by #10 and #11`.
+`PR`, `issue` or `pull request`, singular or plural, can stand before the number, as in `Depends on PR #123`. The last row is the exception: a line-opening `After PR #123` does not declare #123.
+
+One phrase can name several issues at once, as in `blocked by #10 and PR #11`.
 
 Inside `## Dependencies`, every `#N` is also a blocking dependency, a bare `- #123` bullet included. The section ends at the next line that starts with one to six `#` and whitespace, even inside a code block. A line there is exempt when it is outbound: `blocks`, `blocking`, `unblocks`, `unblocking`, `prerequisite for`, `required by` or `must merge before` with a number within about 30 characters after it, as in `Blocks #123`.
 

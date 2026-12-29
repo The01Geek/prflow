@@ -62,7 +62,7 @@ The focused documentation commands read their own files under the same rule: `do
 
 The command loads the file at the start of the run (`/prflow:init` loads `optimize.md` only at its project-memory check, for that check alone, and `/prflow:optimize` applies `help.md` only to the setup checks it reuses) and appends its contents, word for word, to the end of its own instructions for that run only. Nothing is merged, summarized or rewritten.
 
-Long commands reload the file when they enter a new phase, so your instructions stay in effect through a run that lasts an hour. `/prflow:implement` also checks the file again when it merges your base branch just before review, so an extension change merged meanwhile applies to the review. `/prflow:pr-description` is a single pass and loads it once.
+`/prflow:implement` checks its file again when it enters a new phase, and when it merges your base branch just before review, so an extension change merged meanwhile applies to the review. `/prflow:review-and-fix` also checks its files again during the run. `/prflow:review` and `/prflow:pr-description` load their files once.
 
 Write instructions that state the repository outcome you need instead of copying PRFlow's core mechanics or anchoring rules to incidental internal names. If you want a tool called, say so. `/prflow:spec` treats a subagent your `spec.md` tells it to dispatch as one you requested, so a session told not to start subagents you did not ask for still runs it.
 

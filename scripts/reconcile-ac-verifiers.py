@@ -62,7 +62,8 @@ than crashing, because the reports are agent-authored. `dispositions` maps each
 named step of that side's charter (`EVIDENCE_SLOTS` / `CLAIM_SLOTS`) to a value
 of the form `yes|no (one-clause reason)` — the slot name is the KEY, never part
 of the value. A `<slot>=<verdict>` prose spelling is NOT the shape here, and a
-value carrying it does not parse.
+value carrying it does not parse. `_dispositions_of` states the one accepted value
+that carries no reason.
 
 A verifier record may carry an optional `reason` (the evidence verifier attaches
 `denied`/`failed`/`unresolved` to a non-satisfied criterion) which is passed
@@ -177,9 +178,10 @@ def parse_disposition(value):
     `command-run: no` under a `satisfied` status is forced to `unestablished` — see
     `_side` and the module docstring — but that is a reconcile-level rule, not a
     property of this parser.)
-    A reason that is absent or carries no alphanumeric character is undischarged,
+    A reason that is absent or carries no alphanumeric character is undischarged here,
     `yes` / `yes ()` / `yes .` alike: a verdict with no clause behind it attests to
-    nothing an after-the-fact reader can weigh.
+    nothing an after-the-fact reader can weigh. This parser cannot see the record's
+    `evidence`, so the one exception to that rule lives in `_dispositions_of`.
     """
     if not isinstance(value, str):
         return None, ""
@@ -205,7 +207,10 @@ def _dispositions_of(record, slots, side=""):
     Only the named `slots` are consulted, so an invented slot name cannot discharge a
     named one. A record that is not a dict, carries no `dispositions` object, or states
     a slot without a parseable verdict-plus-reason leaves that slot undischarged —
-    silence about a step is never read as having performed it.
+    silence about a step is never read as having performed it. One exception (issue #2768):
+    `evidence-recorded` stated as `yes` alone, in any letter case and ignoring surrounding
+    whitespace, is discharged when the record's `evidence` is a string carrying an
+    alphanumeric character.
 
     Three shapes additionally get a stderr breadcrumb, matching `_index_by_criterion`'s
     convention: a slot stated but unparseable (a JSON `null` included), a `dispositions`
@@ -231,6 +236,13 @@ def _dispositions_of(record, slots, side=""):
         raw_value = raw.get(slot, _ABSENT)
         verdict, _reason = parse_disposition(
             None if raw_value is _ABSENT else raw_value)
+        # Do not widen this to another slot or to `no`: `evidence` supplies the missing reason
+        # only for a claim that evidence was recorded, so any other bare verdict would pass
+        # with nothing behind it.
+        if (slot == "evidence-recorded" and isinstance(raw_value, str)
+                and raw_value.strip().lower() == "yes"
+                and _REASON_SUBSTANTIVE_RE.search(_evidence_of(record))):
+            verdict = "yes"
         if verdict is None:
             undischarged.append(slot)
             if raw_value is not _ABSENT:
